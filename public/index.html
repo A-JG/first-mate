@@ -93,6 +93,9 @@
   .native #f { display: none; }
 
   /* ---- ship's log (the karaoke transcript) ---- */
+  .loghead { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+  .loghead h2 { margin: 0; flex: 1; }
+  .loghead button { font-size: 14px; padding: 5px 12px; color: var(--muted); background: transparent; }
   #log { height: 52vh; min-height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 2px 4px 2px 0; }
   .native #log { height: 58vh; }
   .line { padding: 9px 13px; border-radius: 12px; max-width: 92%; position: relative; }
@@ -296,7 +299,10 @@
       <div id="card"><span class="hint">Tap a pirate to see what they are up to.</span></div>
     </section>
   <section>
-    <h2>Ship's log</h2>
+    <div class="loghead">
+      <h2>Ship's log</h2>
+      <button id="clearLog" type="button" title="Wipe the log and start the conversation afresh. Reports and crew stay.">Clear</button>
+    </div>
     <div id="log" aria-live="polite"></div>
     <div class="status"><span id="hearing"></span><span id="composing"></span></div>
     <form id="f">
@@ -610,6 +616,18 @@ $('sound').addEventListener('click', () => {
   store.set('firstmate.sound', on ? '1' : '0');
   send({ type: 'speaker', on });
   if (on) { pickVoice(); try { synth?.resume(); } catch {} } else { try { synth?.cancel(); } catch {} }
+});
+// Wipe the log here and on every other screen, and tell the dispatcher to
+// drop anything half-said or awaiting a yes. Waiting reports and crew stay.
+$('clearLog').addEventListener('click', () => {
+  stopAll();
+  log.replaceChildren();
+  byId.clear();
+  lastMe = null;
+  $('composing').textContent = '';
+  $('hearing').textContent = '';
+  if (ws?.readyState === 1) send({ type: 'clear' });
+  else if (bridge) bridge.reload();   // the link is down: start the page afresh
 });
 $('stopTalk').addEventListener('click', () => {
   if (bridge) bridge.interrupt(); else heard(interruptWord);

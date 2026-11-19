@@ -80,6 +80,8 @@ public class RadioService extends Service {
     private volatile boolean commMode;
     private volatile String headset = null;
     private volatile AudioDeviceInfo inputDevice;
+    private AudioDeviceCallback deviceWatch;
+    private final Runnable reroute = this::routeAudio;
     private PowerManager.WakeLock wake;
     private MediaSession session;
     private Tones tones;
@@ -124,13 +126,14 @@ public class RadioService extends Service {
 
         audio = getSystemService(AudioManager.class);
         routeAudio();
-        audio.registerAudioDeviceCallback(new AudioDeviceCallback() {
+        deviceWatch = new AudioDeviceCallback() {
             @Override
-            public void onAudioDevicesAdded(AudioDeviceInfo[] added) { main.postDelayed(RadioService.this::routeAudio, 800); }
+            public void onAudioDevicesAdded(AudioDeviceInfo[] added) { rerouteSoon(); }
 
             @Override
-            public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) { main.postDelayed(RadioService.this::routeAudio, 800); }
-        }, main);
+            public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) { rerouteSoon(); }
+        };
+        audio.registerAudioDeviceCallback(deviceWatch, main);
 
         tones = new Tones();
         voice = new VoicePlayer(speechAttributes(), (id, state, at) -> played("say-" + id, state, at, at));
@@ -140,20 +143,33 @@ public class RadioService extends Service {
         startMic();
     }
 
+    /** Swiped away from recent apps: go off air, and give the phone its normal audio back. */
+    @Override
+    public void onTaskRemoved(Intent root) {
+        stopSelf();
+        super.onTaskRemoved(root);
+    }
+
     @Override
     public void onDestroy() {
         running = false;
         instance = null;
+        // Nothing may put the phone back into call mode after this.
+        main.removeCallbacksAndMessages(null);
+        if (audio != null && deviceWatch != null) audio.unregisterAudioDeviceCallback(deviceWatch);
+        deviceWatch = null;
         MiniWebSocket s = ws;
         if (s != null) s.close();
         if (netThread != null) netThread.interrupt();
         if (tts != null) tts.shutdown();
         if (voice != null) voice.release();
         if (session != null) session.release();
+        if (tones != null) tones.rebuild();
         if (audio != null) {
             if (Build.VERSION.SDK_INT >= 31) audio.clearCommunicationDevice();
-            else audio.stopBluetoothSco();
+            else { audio.setBluetoothScoOn(false); audio.stopBluetoothSco(); }
             audio.setMode(AudioManager.MODE_NORMAL);
+            commMode = false;
         }
         if (wake != null && wake.isHeld()) wake.release();
         pushUi("window.mateRadio&&mateRadio(" + infoJson() + ")");
@@ -162,14 +178,20 @@ public class RadioService extends Service {
 
     // ---- audio routing: earbuds when present ----
 
+    /** Earbuds come and go in bursts; settle once they have. */
+    private void rerouteSoon() {
+        main.removeCallbacks(reroute);
+        if (running) main.postDelayed(reroute, 800);
+    }
+
     private void routeAudio() {
-        if (audio == null) return;
+        if (audio == null || !running) return;
         boolean want = prefs.headsetMic();
         headset = null;
         inputDevice = null;
         if (!want) {
             if (Build.VERSION.SDK_INT >= 31) audio.clearCommunicationDevice();
-            else audio.stopBluetoothSco();
+            else { audio.setBluetoothScoOn(false); audio.stopBluetoothSco(); }
             audio.setMode(AudioManager.MODE_NORMAL);
             commMode = false;
         } else {
@@ -625,7 +647,7 @@ public class RadioService extends Service {
 
     void setHeadsetMic(boolean on) {
         prefs.headsetMic(on);
-        main.post(this::routeAudio);
+        main.post(reroute);
     }
 
     private static void sleep(long ms) {

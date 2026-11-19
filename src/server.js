@@ -502,6 +502,13 @@ wss.on('connection', (ws, req) => {
           radio.playback({ id: msg.id, state: msg.state, at: Number(msg.at) || 0 });
         }
         break;
+      case 'clear': // wipe the ship's log on every screen and reset the conversation
+        history.length = 0;
+        radio.reset();
+        stt.reset(); // drop half-heard audio rather than transcribe it
+        for (const c of clients) if (c.authed) send(c, { type: 'history', events: [] });
+        console.log('-- log cleared');
+        break;
       case 'mic': // the phone stopped or started listening
         if (!msg.on && micOwner === ws) stt.flush();
         break;

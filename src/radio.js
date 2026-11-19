@@ -72,6 +72,7 @@ export class Radio {
     this.userTalking = false; // the recogniser hears the operator right now
     this.heldNotice = null; // an announcement waiting for a gap in the conversation
     this.paused = null; // { line, at }: playback paused because the operator started talking
+    this.epoch = 0; // bumped by reset(); utterances queued before it are dropped
   }
 
   // ---- vocabulary ----
@@ -236,8 +237,9 @@ export class Radio {
   // One utterance. `voice` is true for speech recognition (subject to the
   // talking-over rule), false for typed text. Utterances are handled in order.
   hear(text, opts = {}) {
+    const epoch = this.epoch;
     this.chain = this.chain
-      .then(() => this.#hear(String(text ?? '').trim(), opts))
+      .then(() => (epoch === this.epoch ? this.#hear(String(text ?? '').trim(), opts) : undefined))
       .catch((e) => { this.say(this.#t('error')); console.error(e); })
       .then(() => this.emitState());
     return this.chain;
@@ -295,6 +297,28 @@ export class Radio {
     if (p.intent) return this.#command(p.intent);
     if (p.ended) return p.body ? this.#transmission(p.body) : this.say(this.#t('nothingReceived'));
     this.draft = [text];
+  }
+
+  // The operator cleared the screen: stop talking, forget anything half-said
+  // or half-asked, and go back to listening. The backlog, the crew and their
+  // work are left alone; "standby" stays as the operator set it.
+  // This does not wait its turn behind earlier utterances: a stuck one (a
+  // router call that never answers) is exactly what it is for.
+  reset() {
+    this.epoch += 1;
+    this.chain = Promise.resolve();
+    this.draft = null;
+    this.pending = null;
+    this.current = null;
+    this.detail = 0;
+    this.mode = 'idle';
+    this.interrupted = null;
+    this.paused = null;
+    this.heldNotice = null;
+    this.doneUpTo = this.seq;
+    this.onAir = null;
+    this.out({ type: 'stop' });
+    this.emitState();
   }
 
   // ---- interruption ----

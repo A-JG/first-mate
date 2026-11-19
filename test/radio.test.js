@@ -132,6 +132,32 @@ test('scratch that abandons a half-spoken transmission', async () => {
   assert.equal(n.routed.length, 0);
 });
 
+test('reset drops a half-spoken order, a pending read-back and a stuck utterance', async () => {
+  const n = net();
+  await n.hear('in harbor change the');
+  assert.equal(n.radio.snapshot().composing, 'in harbor change the');
+  n.radio.reset();
+  assert.equal(n.radio.snapshot().composing, null);
+
+  await n.hear('In recipe box add a button, over and out');
+  assert.equal(n.radio.snapshot().mode, 'confirming');
+  n.radio.reset();
+  assert.equal(n.radio.snapshot().mode, 'idle');
+  await n.hear('bravo');
+  assert.equal(n.turns.length, 0, 'a yes after a reset confirms nothing');
+
+  // An utterance stuck behind a router that never answers must not block the net.
+  const stuck = new Promise(() => {});
+  n.radio.route = () => stuck;
+  n.radio.hear('in harbor fix it, over and out');
+  n.radio.hear('this one is queued behind it, over and out');
+  await new Promise((r) => setImmediate(r));
+  n.radio.reset();
+  n.radio.route = async () => ({ project: PROJECTS[1], callsign: null, title: 'task', instruction: 'CLEAN', readback: 'Fresh.' });
+  await n.hear('in harbor try again, over and out');
+  assert.match(n.last(), /Fresh\./);
+});
+
 test('backlog: finished threads wait their turn and are never spoken over the operator', async () => {
   const n = net();
   await n.hear('in recipe box do one over and out', 'bravo', 'in harbor do two over and out', 'bravo');
