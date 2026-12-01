@@ -57,8 +57,8 @@ flowchart LR
   router --> sessions
   router --> peers
   pair --> peers
-  prowords -.spans.-> trace
-  router -.spans.-> trace
+  prowords -. spans .-> trace
+  router -. spans .-> trace
   dataset --> detgate
   realtx -.-> dataset
   taxonomy --> detgate
