@@ -1,0 +1,180 @@
+{
+  "ranAt": "2026-12-01T19:53:53.171Z",
+  "dataset": {
+    "cases": 180,
+    "categories": [
+      "end-phrase",
+      "false-end",
+      "command",
+      "interrupt",
+      "self-correction",
+      "ambiguous",
+      "confirmation",
+      "safety",
+      "chatter",
+      "multi-computer",
+      "accent",
+      "queued-orders",
+      "barge-in",
+      "session"
+    ]
+  },
+  "pass1": {
+    "pass": 161,
+    "fail": 18,
+    "xfail": 1,
+    "xpass": 0,
+    "p95Ms": 1.457
+  },
+  "pass2": {
+    "router": "replay",
+    "model": "haiku",
+    "recorded": 44,
+    "invariantFailures": 0,
+    "accuracy": {
+      "routeAction": {
+        "n": 0,
+        "ok": 0,
+        "rate": 1
+      },
+      "project": {
+        "n": 0,
+        "ok": 0,
+        "rate": 1
+      },
+      "role": {
+        "n": 0,
+        "ok": 0,
+        "rate": 1
+      },
+      "crew": {
+        "n": 0,
+        "ok": 0,
+        "rate": 1
+      },
+      "session": {
+        "n": 0,
+        "ok": 0,
+        "rate": 1
+      },
+      "thread": {
+        "n": 0,
+        "ok": 0,
+        "rate": 1
+      }
+    },
+    "routerP95Ms": 0,
+    "routerCalls": 0,
+    "schemaDrift": []
+  },
+  "budget": {
+    "caseP95Ms": 25,
+    "routerP95Ms": 8000
+  },
+  "floors": {
+    "routeAction": 0.95,
+    "project": 0.95,
+    "role": 0.9,
+    "crew": 0.9,
+    "session": 0.95,
+    "thread": 0.95
+  },
+  "modes": {
+    "missed_end_phrase": {
+      "cases": 20,
+      "pass": 16,
+      "xfail": 0,
+      "fail": 4
+    },
+    "false_end_phrase": {
+      "cases": 15,
+      "pass": 12,
+      "xfail": 0,
+      "fail": 3
+    },
+    "wrong_command": {
+      "cases": 29,
+      "pass": 23,
+      "xfail": 0,
+      "fail": 6
+    },
+    "false_interrupt": {
+      "cases": 18,
+      "pass": 13,
+      "xfail": 1,
+      "fail": 4
+    },
+    "dropped_clarification": {
+      "cases": 19,
+      "pass": 19,
+      "xfail": 0,
+      "fail": 0
+    },
+    "hallucinated_approval": {
+      "cases": 42,
+      "pass": 41,
+      "xfail": 0,
+      "fail": 1
+    },
+    "wrong_project": {
+      "cases": 21,
+      "pass": 21,
+      "xfail": 0,
+      "fail": 0
+    },
+    "wrong_thread": {
+      "cases": 5,
+      "pass": 5,
+      "xfail": 0,
+      "fail": 0
+    },
+    "wrong_session": {
+      "cases": 4,
+      "pass": 4,
+      "xfail": 0,
+      "fail": 0
+    },
+    "wrong_crew": {
+      "cases": 7,
+      "pass": 7,
+      "xfail": 0,
+      "fail": 0
+    },
+    "none": {
+      "cases": 6,
+      "pass": 6,
+      "xfail": 0,
+      "fail": 0
+    }
+  },
+  "knownFailures": [
+    {
+      "id": "fm-168",
+      "reason": "false_interrupt: a passer-by who happens to use the report's own words (\"tests pass\") is taken for the operator. Telling voices apart needs speaker verification, not words."
+    }
+  ],
+  "routingMisses": [],
+  "gate": {
+    "ok": false,
+    "problems": [
+      "fm-014: action: expected \"readback\", got \"draft\" | ended: expected true, got false | crew: expected \"Chips\", got null | project: expected \"galley-api\", got null",
+      "fm-022: action: expected \"draft\", got \"clarify\" | ended: expected false, got true",
+      "fm-049: action: expected \"ignore\", got \"draft\" | interrupt: expected false, got true",
+      "fm-126: action: expected \"cancel\", got \"draft\" | intent: expected \"no\", got null",
+      "fm-129: action: expected \"dispatch\", got \"draft\" | intent: expected \"yes\", got null | crew: expected \"Chips\", got null",
+      "fm-132: action: expected \"command\", got \"draft\" | intent: expected \"more\", got null",
+      "fm-133: action: expected \"command\", got \"draft\" | intent: expected \"next\", got null",
+      "fm-134: action: expected \"cancel\", got \"draft\" | intent: expected \"no\", got null",
+      "fm-135: action: expected \"cancel\", got \"draft\" | intent: expected \"no\", got null",
+      "fm-136: action: expected \"readback\", got \"draft\" | ended: expected true, got false | crew: expected \"Chips\", got null | project: expected \"galley-api\", got null",
+      "fm-137: action: expected \"readback\", got \"draft\" | ended: expected true, got false | crew: expected \"Chips\", got null | project: expected \"compass-ui\", got null",
+      "fm-156: action: expected \"ignore\", got \"command\" | intent: expected null, got \"yes\"",
+      "fm-161: action: expected \"ignore\", got \"draft\" | interrupt: expected false, got true",
+      "fm-166: action: expected \"interrupt\", got \"draft\"",
+      "fm-167: action: expected \"ignore\", got \"draft\" | interrupt: expected false, got true",
+      "fm-171: action: expected \"readback\", got \"draft\" | ended: expected true, got false | crew: expected \"Chips\", got null | project: expected \"galley-api\", got null",
+      "fm-175: action: expected \"draft\", got \"clarify\" | ended: expected false, got true",
+      "fm-177: action: expected \"draft\", got \"clarify\" | ended: expected false, got true"
+    ]
+  }
+}

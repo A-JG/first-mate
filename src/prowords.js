@@ -62,15 +62,98 @@ function collapse(norm) {
   return norm;
 }
 
+// Words that introduce a quotation. An end phrase straight after one of these,
+// with no pause (no punctuation) in between, is being quoted, not said:
+// "change the sign-off message to over and out", "a button labelled fire the
+// cannons". A pack may replace the list (`quoteCues`).
+export const QUOTE_CUES = ['to', 'say', 'says', 'saying', 'said', 'read', 'reads', 'reading', 'called', 'named', 'titled',
+  'labelled', 'labeled', 'label', 'message', 'text', 'phrase', 'word', 'words', 'string', 'as'];
+
+// Index of the first token of `text` from which the rest normalizes to
+// `phrase`, or -1.
+function tailStart(toks, phrase, pack) {
+  for (let i = toks.length - 1; i >= 0; i--) {
+    const n = normalize(toks.slice(i).join(' '), pack);
+    if (n === phrase) return i;
+    if (n.length > phrase.length) break;
+  }
+  return -1;
+}
+
+// Is the end phrase at the end of `text` a quotation rather than the end of
+// the order? It is when it sits inside quotation marks, or follows a quoting
+// word with no pause in between. "..., over and out" (a pause) is an end.
+export function quotedEnd(text, phrase, pack) {
+  const toks = text.trim().split(/\s+/);
+  const i = tailStart(toks, phrase, pack);
+  if (i < 0) return false;
+  if (/^["“‘]/.test(toks[i])) return true;
+  if (i === 0) return false;
+  const before = toks[i - 1];
+  if (/[,.;:!?–—-]["”’]?$/.test(before)) return false;
+  const cue = normalize(before, pack);
+  return (pack.quoteCues ?? QUOTE_CUES).includes(cue);
+}
+
+// Everyday words an order can end on before the rest of an end phrase ("sound
+// effects for the cannons", "fix the cannons"): never taken for a misheard end word.
+export const ORDER_WORDS = ['for', 'from', 'fix', 'fill', 'free', 'feed', 'fit', 'face', 'fuse', 'fund', 'flag', 'fly',
+  'off', 'of', 'on', 'or', 'our', 'out', 'over'];
+
+// A word's consonant outline: first letter, then consonants with "gh", vowels,
+// "y" and "h" dropped and doubles collapsed. "fire" -> "fr", "fight" -> "ft".
+const outline = (w) => w[0] + w.slice(1).replace(/gh/g, '').replace(/[aeiouyh]/g, '').replace(/(.)\1+/g, '$1');
+
+function editDistance(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+  }
+  return d[a.length][b.length];
+}
+
+// A near miss of a multi-word end phrase at the very end of what was said:
+// every word but the first matches exactly ("the cannons", "and out" anchor
+// it), and the first word sounds like the real one (same first letter,
+// consonant outline within one edit) without being an everyday word an order
+// could end on. "fight the cannons", "fiyah the cannons", "five the cannons".
+// Returns the words as heard, or null. A false end costs a read-back the
+// operator scraps with "belay that"; nothing runs without a yes.
+export function nearEnd(norm, pack) {
+  const words = norm.split(' ');
+  const stop = pack.orderWords ?? ORDER_WORDS;
+  for (const t of pack.terminators) {
+    const tw = t.split(' ');
+    if (tw.length < 3 || words.length < tw.length) continue;
+    const tail = words.slice(-tw.length);
+    if (tail.slice(1).join(' ') !== tw.slice(1).join(' ')) continue;
+    const [heard, real] = [tail[0], tw[0]];
+    if (heard === real || heard[0] !== real[0] || stop.includes(heard)) continue;
+    if (outline(real).length >= 2 && editDistance(outline(heard), outline(real)) <= 1) return tail.join(' ');
+  }
+  return null;
+}
+
+// The end phrase (or a near miss of it) that ends `bodyNorm`, unless it is quoted.
+function endPhrase(body, bodyNorm, pack) {
+  const t = pack.terminators.find((x) => bodyNorm === x || bodyNorm.endsWith(` ${x}`)) ?? nearEnd(bodyNorm, pack);
+  if (!t || quotedEnd(body, t, pack)) return null;
+  return t;
+}
+
 function parseOnce(text, pack) {
   const norm = normalize(text, pack);
   let ended = false;
   let body = text.trim();
   let bodyNorm = norm;
 
-  // A stuttered end phrase ("fire the cannons, fire the cannons") is stripped whole.
+  // A stuttered end phrase ("fire the cannons, fire the cannons") is stripped
+  // whole; one that is quoted ("... to over and out, fire the cannons") stays.
   for (let round = 0; round < 4; round += 1) {
-    const t = pack.terminators.find((x) => bodyNorm === x || bodyNorm.endsWith(` ${x}`));
+    const t = endPhrase(body, bodyNorm, pack);
     if (!t) break;
     ended = true;
     const next = stripSuffix(body, t, pack);

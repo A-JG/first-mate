@@ -30,6 +30,17 @@ export const PROJECTS = [
   { name: 'anchor-cli', cwd: '/srv/fleet/anchor-cli', spoken: 'anchor cli' },
 ];
 
+// A second and third computer (linked dispatchers, src/peers.js), only in
+// cases with context.peers. A peer's projects are named "<name>@<computer>"
+// and spoken "<name> on <Computer>", exactly as src/peers.js lists them, so
+// the same repository can sit on two computers. Workshop is not answering.
+export const PEER_PROJECTS = [
+  { name: 'galley-api@laptop', cwd: '/srv/fleet/galley-api', spoken: 'galley api on Laptop', host: 'Laptop', remote: 'galley-api', online: true },
+  { name: 'tide-tables@laptop', cwd: '/srv/fleet/tide-tables', spoken: 'tide tables on Laptop', host: 'Laptop', remote: 'tide-tables', online: true },
+  { name: 'beacon-docs@workshop', cwd: '/srv/fleet/beacon-docs', spoken: 'beacon docs on Workshop', host: 'Workshop', remote: 'beacon-docs', online: false },
+];
+export const projectsFor = (c) => (c?.context?.peers ? [...PROJECTS, ...PEER_PROJECTS] : PROJECTS);
+
 // Hours, not minutes, so the router prompt reads the same on every run.
 export const sessionsAt = (now) => [
   { id: '00000000-0000-4000-8000-000000000001', title: 'Payment webhook retries', project: 'galley-api', cwd: '/srv/fleet/galley-api', updatedAt: now - 2 * 3600e3, live: false },
@@ -70,14 +81,14 @@ export function schemaErrors(out, schema = ROUTE_SCHEMA) {
   return errs;
 }
 
-function oracleRoute(want, { create }) {
+function oracleRoute(want, { create }, projects = PROJECTS) {
   if (!want || want.action === 'clarify') return { clarify: 'Which ship, captain?' };
   const base = { title: 'task', instruction: 'oracle', readback: 'Readback.', role: want.role, model: MODELS[want.model], effort: want.effort };
   if (create === 'project') {
     const name = want.project;
     return { ...base, project: { name, cwd: `/srv/fleet/${name}`, spoken: name.replace(/-/g, ' '), isNew: true }, callsign: null };
   }
-  const project = PROJECTS.find((p) => p.name === want.project);
+  const project = projects.find((p) => p.name === want.project);
   if (!project) return { clarify: 'Which ship, captain?' };
   const s = want.session ? sessionsAt(Date.now()).find((x) => x.title === want.session) : null;
   return {
@@ -90,8 +101,10 @@ function oracleRoute(want, { create }) {
 
 // Plays one case. Returns what the dispatcher did, for the checks.
 //   replay: Map key -> recorded entry; recorder: (entry) => void (live mode)
-export async function runCase(c, { router = 'oracle', replay = null, recorder = null } = {}) {
+//   fallback: 'live' asks the model for a call with no recorded answer (--record-missing)
+export async function runCase(c, { router = 'oracle', replay = null, recorder = null, fallback = null } = {}) {
   const ctx = c.context ?? {};
+  const projects = projectsFor(c);
   const now = Date.now();
   const sessions = sessionsAt(now);
   const store = new Store({ callsigns: pack.callsigns, crew: pack.crew });
@@ -114,10 +127,15 @@ export async function runCase(c, { router = 'oracle', replay = null, recorder = 
     const key = keyOf(args);
     if (router === 'replay') {
       const hit = replay?.get(key);
-      if (!hit) missing.push(key);
-      if (!hit) throw new Error(`no recorded answer for ${c.id} (${key}); run npm run eval:record`);
-      rawOutputs.push({ key, output: hit.output, ms: hit.ms });
-      return hit.output;
+      if (hit) {
+        rawOutputs.push({ key, output: hit.output, ms: hit.ms });
+        recorder?.({ ...hit, replayed: true });
+        return hit.output;
+      }
+      if (fallback !== 'live') {
+        missing.push(key);
+        throw new Error(`no recorded answer for ${c.id} (${key}); run npm run eval:record`);
+      }
     }
     const t0 = performance.now();
     const output = await askJson(args);
@@ -130,8 +148,8 @@ export async function runCase(c, { router = 'oracle', replay = null, recorder = 
   const realSort = makeSorter(CONFIG, { ask });
   const route = async (args) => {
     routerCalls.push({ phase, text: args.text, create: args.create, near: args.near });
-    if (phase === 'setup') return oracleRoute(ctx.setup_route, args);
-    if (router === 'oracle') return oracleRoute(c.expected.route ?? null, args);
+    if (phase === 'setup') return oracleRoute(ctx.setup_route, args, projects);
+    if (router === 'oracle') return oracleRoute(c.expected.route ?? null, args, projects);
     return realRoute(args);
   };
   const sort = async (args) => {
@@ -142,7 +160,7 @@ export async function runCase(c, { router = 'oracle', replay = null, recorder = 
   radio = new Radio({
     store, agents, pack, route, sort,
     config: { vary: false },
-    projects: () => PROJECTS,
+    projects: () => projects,
     sessions: () => sessions,
     createProject: () => {},
     out: (e) => {
@@ -154,8 +172,8 @@ export async function runCase(c, { router = 'oracle', replay = null, recorder = 
 
   // The world before the case: open threads and waiting reports or approvals.
   for (const t of ctx.threads ?? []) {
-    const p = PROJECTS.find((x) => x.name === t.project);
-    store.createThread({ project: t.project, cwd: p.cwd, title: t.title, role: t.role, callsign: t.callsign });
+    const p = projects.find((x) => x.name === t.project);
+    store.createThread({ project: t.project, cwd: p.cwd, title: t.title, role: t.role, callsign: t.callsign, host: p.host });
   }
   for (const q of ctx.queue ?? []) {
     const thread = store.byCallsign(q.callsign);
@@ -228,6 +246,7 @@ export async function runCase(c, { router = 'oracle', replay = null, recorder = 
     ended: radio.heard !== undefined ? Boolean(radio.heard?.ended) : Boolean(parses.at(-1)?.ended),
     interrupted: caseTones.includes('stop'),
     project: pending?.project?.name ?? (created.length ? thread?.project : null) ?? null,
+    host: pending?.project?.host ?? null,
     newProject: Boolean(pending?.project?.isNew),
     create: pending?.create ?? null,
     role: pending?.role ?? thread?.role ?? null,
@@ -252,10 +271,10 @@ export async function runCase(c, { router = 'oracle', replay = null, recorder = 
       const busy = new Set(store.open.filter((t) => !created.includes(t)).map((t) => t.callsign));
       return pack.crew.some((m) => m.role === role && !busy.has(m.name));
     },
-    terminatorLeak: (text) => {
-      const n = normalize(text ?? '', pack);
-      return pack.terminators.some((t) => n === t || n.endsWith(` ${t}`));
-    },
+    // Would the order sent to the router itself read as ending with the end
+    // phrase (exact or a near miss)? A quoted one ("... to over and out") is
+    // part of the order, not a leak.
+    terminatorLeak: (text) => parse(text ?? '', pack).ended,
   };
 }
 
