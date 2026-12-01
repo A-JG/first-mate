@@ -86,10 +86,10 @@ function tailStart(toks, phrase, pack) {
 export function quotedEnd(text, phrase, pack) {
   const toks = text.trim().split(/\s+/);
   const i = tailStart(toks, phrase, pack);
-  if (i < 0) return false;
-  if (/^["“‘]/.test(toks[i])) return true;
-  if (i === 0) return false;
+  if (i <= 0) return false; // the whole utterance is the end phrase, quoted or not
   const before = toks[i - 1];
+  // In quotation marks: a quote, unless a full stop comes before it.
+  if (/^["“‘]/.test(toks[i])) return !/[.!?]["”’]?$/.test(before);
   if (/[,.;:!?–—-]["”’]?$/.test(before)) return false;
   const cue = normalize(before, pack);
   return (pack.quoteCues ?? QUOTE_CUES).includes(cue);

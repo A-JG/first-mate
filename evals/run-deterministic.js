@@ -164,7 +164,7 @@ if (recording) {
   const unique = [...new Map(record.map(({ replayed, ...r }) => [r.key, r])).values()];
   writeFileSync(REPLAY, `${unique.map((r) => JSON.stringify(r)).join('\n')}\n`);
   replay = new Map(unique.map((r) => [r.key, r]));
-  console.log(`Recorded ${record.length} router answers (${record.filter((r) => !r.replayed).length} asked live now) to evals/fixtures/router-replay.jsonl`);
+  console.log(`Saved ${unique.length} router answers (${record.filter((r) => !r.replayed).length} calls asked live now) to evals/fixtures/router-replay.jsonl`);
 }
 setExporter(null);
 const routerP95 = p95(two.flatMap((r) => r.routerMs));

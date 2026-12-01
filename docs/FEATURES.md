@@ -82,7 +82,7 @@ flowchart LR
 | Near-miss and quoted end phrase | built | `src/prowords.js` (`nearEnd`, `quotedEnd`) | Unit tests and eval cases; synthetic transcripts only |
 | Passer-by held over a report | built | `src/radio.js` (`#offTopic`, `#holdCrosstalk`) | Unit tests and eval cases on synthetic transcripts; a passer-by using the report's own words still cuts in (`fm-168`); telling voices apart is planned |
 | Deterministic eval gate | built | `evals/run-deterministic.js` | `npm run eval:deterministic`, in CI |
-| Router accuracy on recorded answers | built | `evals/fixtures/router-replay.jsonl` | 77 live Haiku answers recorded 2026-12-01 (44 in the first round, 33 for the stress cases), replayed in CI |
+| Router accuracy on recorded answers | built | `evals/fixtures/router-replay.jsonl` | 75 live Haiku answers recorded 2026-12-01 (43 from the first round, 32 for the stress cases), replayed in CI |
 | Binary judge and calibration | built | `evals/judge.js`, `evals/calibrate.js` | 80 traces labelled by the agent that built it, recorded live with Sonnet and Haiku 2026-12-01; person review planned |
 | OpenTelemetry spans | built | `src/trace.js` | Unit test; `--trace` in CI writes them as an artifact |
 | CI eval gate | built | `.github/workflows/eval-gate.yml` | First run on the pull request that added it |
