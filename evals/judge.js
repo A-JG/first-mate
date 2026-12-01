@@ -10,6 +10,7 @@
 //           keyed by a hash of model + rubric + trace, so CI needs no key and
 //           any change to the rubric forces a fresh live recording.
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { askJson } from '../src/claude.js';
 
 export const JUDGE_MODEL = process.env.FIRSTMATE_JUDGE_MODEL ?? 'sonnet';
@@ -24,6 +25,7 @@ PASS only if all of these hold:
 3. Corrections followed: where the operator corrected themselves ("no wait", "I mean", "er, the other one"), the instruction follows the correction, not the words it replaced.
 4. Nothing added: the instruction adds no requirement, detail, number, technology or scope the operator did not ask for, and does not narrow or widen what they asked. Fixing misheard words, dropping fillers, end phrases, radio words and remarks aimed at someone else is expected and is not adding. Plain implications of the request (setting up a brand-new project before its first task) are not adding.
 5. Read-back: it does not contradict the instruction.
+6. Crew trade: when the routed order names a crew trade, it is a listed trade whose description fits the kind of work asked for. Work that fits two trades may go to either.
 
 Otherwise FAIL. Judge meaning only, not style, length or grammar. Write a one or two sentence critique naming the first problem you found, or why it passes, then give the verdict.`;
 
@@ -38,6 +40,10 @@ export const JUDGE_SCHEMA = {
 
 export const PROJECT_NAMES = ['galley-api', 'compass-ui', 'beacon-docs', 'tide-tables', 'anchor-cli'];
 
+// The crew trades the router picks from (packs/pirate.json). A trace that records
+// the router's trade shows it to the judge with its description.
+export const ROLES = JSON.parse(readFileSync(new URL('../packs/pirate.json', import.meta.url), 'utf8')).roles;
+
 // The text the judge sees for one trace.
 export function judgePrompt(trace) {
   const r = trace.routed;
@@ -46,12 +52,15 @@ export function judgePrompt(trace) {
     : [
       `  project: ${r.project}${r.newProject ? ' (a brand-new project)' : ''}`,
       r.session ? `  continues the existing session: "${r.session}"` : null,
+      r.role ? `  crew trade: ${r.role} (${ROLES[r.role] ?? 'not a listed trade'})` : null,
       r.model || r.effort ? `  agent settings (separate from the instruction): ${[r.model && `model ${r.model}`, r.effort && `${r.effort} effort`].filter(Boolean).join(', ')}` : null,
       `  instruction: ${r.instruction}`,
       `  read-back: ${r.readback}`,
     ].filter(Boolean).join('\n');
   // A trace may list its own projects (a peer computer's copies, "name@computer").
-  return `Listed projects: ${(trace.projects ?? PROJECT_NAMES).join(', ')}\n\nTranscript:\n  "${trace.transcript}"\n\nRouted order:\n${order}`;
+  // A trace that records the router's crew trade also lists the trades to pick from.
+  const trades = r.role ? `\nCrew trades: ${Object.entries(ROLES).map(([k, v]) => `${k} (${v})`).join('; ')}` : '';
+  return `Listed projects: ${(trace.projects ?? PROJECT_NAMES).join(', ')}${trades}\n\nTranscript:\n  "${trace.transcript}"\n\nRouted order:\n${order}`;
 }
 
 export const keyOf = (prompt, model = JUDGE_MODEL) => createHash('sha256').update(`${model}\n${RUBRIC}\n${prompt}`).digest('hex').slice(0, 20);

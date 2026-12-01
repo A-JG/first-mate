@@ -50,6 +50,7 @@ flowchart LR
     detgate["Deterministic gate: commands, end phrase,<br/>safety, schema, existence, latency: built"]:::built
     replay["Router accuracy on recorded<br/>live Haiku answers: built"]:::built
     judge["Binary LLM judge, calibrated:<br/>TPR, TNR, kappa: built"]:::built
+    hardneg["Hard-negative calibration split,<br/>39 near misses, gated on its own,<br/>Sonnet vs Haiku: built"]:::built
     labels["Calibration labels reviewed<br/>by a person: planned"]:::planned
     ci["CI eval gate on pull requests,<br/>scorecard in job summary: built"]:::built
   end
@@ -73,6 +74,7 @@ flowchart LR
   replay --> ci
   detgate --> ci
   judge --> ci
+  hardneg --> judge
   labels -.-> judge
 ```
 
@@ -83,7 +85,8 @@ flowchart LR
 | Passer-by held over a report | built | `src/radio.js` (`#offTopic`, `#holdCrosstalk`) | Unit tests and eval cases on synthetic transcripts; a passer-by using the report's own words still cuts in (`fm-168`); telling voices apart is planned |
 | Deterministic eval gate | built | `evals/run-deterministic.js` | `npm run eval:deterministic`, in CI |
 | Router accuracy on recorded answers | built | `evals/fixtures/router-replay.jsonl` | 75 live Haiku answers recorded 2026-12-01 (43 from the first round, 32 for the stress cases), replayed in CI |
-| Binary judge and calibration | built | `evals/judge.js`, `evals/calibrate.js` | 80 traces labelled by the agent that built it, recorded live with Sonnet and Haiku 2026-12-01; person review planned |
+| Binary judge and calibration | built | `evals/judge.js`, `evals/calibrate.js` | 119 traces labelled by the agent that built them, recorded live with Sonnet and Haiku 2026-12-01; person review planned |
+| Hard-negative calibration split (wrong crew trade, dropped prohibition, guessed project, polite blanket permission, near-homophones, terse passes) | built | `evals/hard-negatives.jsonl` | 39 synthetic traces; gated on their own (TPR, TNR, kappa); caught the first rubric passing wrong crew trades (Sonnet hard-split kappa 0.742) before the crew-trade rule; one live run per rubric |
 | OpenTelemetry spans | built | `src/trace.js` | Unit test; `--trace` in CI writes them as an artifact |
 | CI eval gate | built | `.github/workflows/eval-gate.yml` | First run on the pull request that added it |
 | Linked laptop (peers) | simulated | `src/peers.js` | Two dispatchers on one PC; not on a real second computer |
