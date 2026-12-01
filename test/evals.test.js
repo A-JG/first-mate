@@ -10,6 +10,7 @@ import { parse, nearEnd, quotedEnd } from '../src/prowords.js';
 import { makeRouter } from '../src/router.js';
 import { setExporter, memoryExporter, attr } from '../src/trace.js';
 import { metrics } from '../evals/calibrate.js';
+import { judgePrompt, ROLES, RUBRIC } from '../evals/judge.js';
 
 const pack = JSON.parse(readFileSync(new URL('../packs/pirate.json', import.meta.url), 'utf8'));
 const PROJECTS = [{ name: 'galley-api', cwd: '/p/galley-api', spoken: 'galley api' }];
@@ -248,4 +249,31 @@ test('calibration: confusion matrix, TPR, TNR and Cohen\'s kappa', () => {
   const po = 38 / 42; const pe = (22 * 22 + 20 * 20) / (42 * 42);
   assert.ok(Math.abs(m.kappa - (po - pe) / (1 - pe)) < 1e-9);
   assert.equal(metrics([{ label: 'pass', verdict: 'pass' }, { label: 'fail', verdict: 'fail' }]).kappa, 1);
+});
+
+test('calibration: the hard split is well formed and keeps its near-miss pairs honest', () => {
+  const rows = readFileSync(new URL('../evals/hard-negatives.jsonl', import.meta.url), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.ok(rows.length >= 32, `hard split has ${rows.length} traces`);
+  assert.equal(new Set(rows.map((r) => r.id)).size, rows.length, 'ids are unique');
+  for (const r of rows) {
+    assert.ok(['pass', 'fail'].includes(r.label), r.id);
+    assert.ok(['dev', 'test'].includes(r.split), r.id);
+    assert.equal(r.label === 'fail', Boolean(r.failure), `${r.id}: a fail names its failure, a pass does not`);
+    assert.ok(r.routed.clarify || (r.routed.project && r.routed.instruction && r.routed.readback), r.id);
+    if (r.routed.role) assert.ok(r.routed.role in ROLES, `${r.id}: ${r.routed.role} is a listed crew trade`);
+    if (!r.routed.clarify) assert.ok((r.projects ?? ['galley-api', 'compass-ui', 'beacon-docs', 'tide-tables', 'anchor-cli']).includes(r.routed.project), `${r.id}: routed to a listed project`);
+  }
+  // Both labels in the hard split, so it measures false passes and false fails.
+  assert.ok(rows.some((r) => r.label === 'pass') && rows.some((r) => r.label === 'fail'));
+});
+
+test('judge: a trace with a crew trade shows the trade and every trade to choose from', () => {
+  const trace = { transcript: 'In galley api audit the auth middleware, fire the cannons.', routed: { project: 'galley-api', role: 'fix', instruction: 'Audit the auth middleware.', readback: 'Audit the auth middleware.' } };
+  const prompt = judgePrompt(trace);
+  assert.match(prompt, /crew trade: fix \(fixing a bug/);
+  for (const k of Object.keys(ROLES)) assert.match(prompt, new RegExp(`\\b${k} \\(`));
+  assert.match(RUBRIC, /Crew trade: when the routed order names a crew trade/);
+  // A trace without a trade sees exactly what it saw before, so its recorded verdict key is unaffected by trades.
+  const plain = judgePrompt({ ...trace, routed: { ...trace.routed, role: undefined } });
+  assert.doesNotMatch(plain, /[Cc]rew trade/);
 });

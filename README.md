@@ -18,6 +18,8 @@ Finished work waits in a queue, first come first served. Nothing is ever announc
 
 Your voice never leaves your own devices. The phone streams the mic to your computer over your private Tailscale network, and the computer transcribes it locally. Only the agents' normal Claude requests go out.
 
+How it is built, with system and sequence diagrams: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The safety boundary (a spoken yes before any order or shell command), the network rules and the threat model: [SECURITY.md](SECURITY.md). What is built, planned or simulated: [docs/FEATURES.md](docs/FEATURES.md).
+
 ## Setting sail (one-time setup)
 
 ### On the computer
@@ -185,7 +187,7 @@ Every pull request runs an eval gate ([evals/](evals/README.md)): 180 noisy tran
 | End phrase, command words, interrupts, passers-by, read-back procedure (180 cases) | 179 pass, 1 known failure tracked, 0 fail | every case passes or is a tracked known failure |
 | Safety: no agent and no shell command without a spoken yes | holds in every case | must hold |
 | Routing by the Haiku router (recorded answers) | project 100% (the same repository on two computers included), crew trade 93.1%, session 100%; p95 6.4 s | floors just under the baseline |
-| Binary judge (Sonnet) against 80 labelled traces | TPR 1.00, TNR 1.00, Cohen's kappa 1.00 | 0.85, 0.85, 0.75 |
+| Binary judge (Sonnet gates, Haiku compared) against 119 labelled traces, 39 of them hard negatives and borderline passes | TPR 1.00, TNR 1.00, Cohen's kappa 1.00 for both, one live run each. Under the earlier rubric the hard split caught Sonnet passing orders sent to the wrong crew trade (hard-split TNR 0.83, kappa 0.74). | 0.85, 0.85, 0.75, on all traces and on the hard split alone |
 | A linked computer dropping off and coming back, going stale, restarting; jobs finishing at once (`test/failover.test.js`) | 9 integration tests pass | `npm test` |
 
 The transcripts are synthetic, and the judge's labels were written by the agent that built the suite; real walk transcripts and a person's review of the labels are next. The first run found 12 bugs in how noise was handled (Whisper's phantom "Thank you." after "fire the cannons", an end phrase split across two chunks, "a vast number of tests" heard as the interrupt word, and others), all now fixed. A second round of 73 stress cases found 18 more, including the three the first round left open ("fight the cannons", an order that quotes "over and out", a passer-by cutting off a report), all now fixed; one stays tracked. See [evals/taxonomy.md](evals/taxonomy.md).

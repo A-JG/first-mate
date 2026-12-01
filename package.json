@@ -21,6 +21,7 @@
     "eval:calibrate": "node evals/calibrate.js",
     "eval:calibrate:live": "node evals/calibrate.js --live",
     "eval:calibrate:record": "node evals/calibrate.js --record",
+    "eval:calibrate:record:missing": "node evals/calibrate.js --record-missing",
     "eval:scorecard": "node evals/scorecard.js"
   },
   "dependencies": {

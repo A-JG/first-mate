@@ -9,6 +9,7 @@ npm run eval:calibrate            # judge calibration from recorded verdicts, no
 npm run eval:record               # re-record the router's live answers (claude -p, Haiku)
 npm run eval:record:missing       # keep recorded answers, ask Haiku only for router calls with none
 npm run eval:calibrate:record     # re-record the judge's live verdicts (claude -p, Sonnet)
+npm run eval:calibrate:record:missing  # keep recorded verdicts, ask the judge only for traces with none
 npm run eval:calibrate:live       # ask the judge now without saving
 ```
 
@@ -25,6 +26,7 @@ The `record` and `live` commands call the `claude` CLI with this computer's Clau
 | [judge.js](judge.js) | The binary LLM judge: rubric, live and replay modes |
 | [calibrate.js](calibrate.js) | Calibration: confusion matrix, TPR, TNR, Cohen's kappa, and the gate |
 | [calibration-set.jsonl](calibration-set.jsonl) | 80 labelled traces (40 pass, 40 fail), split into dev and test |
+| [hard-negatives.jsonl](hard-negatives.jsonl) | 39 hard traces (16 pass, 23 fail): near misses and borderline passes, often in pairs that differ by one detail |
 | [fixtures/router-replay.jsonl](fixtures/router-replay.jsonl) | Live router answers, replayed in CI |
 | [fixtures/judge-replay.jsonl](fixtures/judge-replay.jsonl) | Live judge verdicts, replayed in CI |
 | [scorecard.js](scorecard.js) | Writes [BENCHMARK.md](BENCHMARK.md) from the last runs |
@@ -80,6 +82,8 @@ A judge is only useful if it agrees with people, so `calibrate.js` checks it aga
 - **Cohen's kappa**: agreement beyond chance. Must be at least 0.75.
 
 The traces are split into dev (for tuning the rubric) and test (held out); the scorecard reports both, and the gate uses all of them.
+
+The original 80 traces turned out too easy: both judges agreed with every label, so they could not tell a good judge from a perfect one. `hard-negatives.jsonl` adds 39 traces built to be hard. They cover the right project with the wrong crew trade, a plausible summary that silently drops a prohibition ("don't touch the migrations folder"), a guessed project where the order named two candidates or none, a polite sentence turned into blanket permission to run commands, near-homophones of a command word ("depreciate", "revert" read as review, "for for seconds"), and terse orders that are still valid. Most come in pairs that differ by one detail, so a judge that passes or fails everything scores badly. The hard split has to clear the same TPR, TNR and kappa bar on its own. Under the first rubric it did its job: Sonnet passed all four orders sent to the wrong crew trade and failed the gate. The rubric gained one general rule (the crew trade must fit the work), and both judges were recorded again. That rule was written after seeing disagreements in both the dev and the test halves of the hard split, so for this change the test half was not held out. The scorecard keeps the before and after numbers.
 
 In CI the judge's verdicts are replayed from `fixtures/judge-replay.jsonl`, keyed by a hash of the model, the rubric and the trace, so editing the rubric fails the gate until the verdicts are recorded again with `npm run eval:calibrate:record`. The default judge is Sonnet. Set `FIRSTMATE_JUDGE_MODEL` to calibrate another model; it gets its own replay and results files. Haiku is recorded too (`fixtures/judge-replay-haiku.jsonl`) and shown in the scorecard for comparison, without gating.
 
