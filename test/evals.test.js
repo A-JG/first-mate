@@ -109,6 +109,9 @@ test('noise: a quoted end phrase is part of the order, not its end', async () =>
   assert.equal(parse('a boss level called fight the cannons', pack).ended, false);
   assert.equal(parse('Add a button labelled fire the cannons', pack).ended, false);
   assert.equal(parse('Set the banner text to "over and out".', pack).ended, false, 'quotation marks');
+  assert.equal(parse('Make the bot say, "over and out".', pack).ended, false, 'quotation marks after a comma');
+  assert.equal(parse('"Fire the cannons."', pack).ended, true, 'the end phrase alone, in quotation marks, still ends');
+  assert.equal(parse('In galley api add a footer. "Fire the cannons."', pack).ended, true, 'after a full stop it is said, not quoted');
   // A pause (punctuation) before it is an ending, even after a cue word.
   assert.equal(parse('Move the save button to the left, over and out.', pack).ended, true);
   assert.deepEqual(parse('In anchor cli change the sign off message to over and out, fire the cannons.', pack),

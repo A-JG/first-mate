@@ -88,7 +88,7 @@ The tests for crew jobs that finish at the same moment (`test/failover.test.js`)
 
 ## Router (model) failures seen
 
-From the live Haiku router: 44 answers recorded for the first round, and 33 more for the stress cases (`npm run eval:record:missing`, which keeps the recorded answers and asks the model only for calls it has none for). All are replayed in CI.
+From the live Haiku router, 75 recorded answers are replayed in CI: 43 from the first round (the 44th, for `fm-022`, is no longer asked for, because that order now waits for its real end phrase) and 32 recorded live for the stress cases with `npm run eval:record:missing`, which keeps the recorded answers and asks the model only for calls it has none for.
 
 - `fm-069`: "cap the backoff at one minute" in the payment webhook session was given the `odd` trade (a small quick job) instead of `fix`, so Cookie took it instead of Bones.
 - `fm-145`, `fm-146` ("add a footer") and `fm-173`, `fm-174` ("set the exit message to over and out") were given `odd` instead of `build`. Both readings are defensible for jobs this small; the labels are kept as written.
