@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { Store } from '../src/store.js';
 import { Agents } from '../src/agents.js';
 import { Radio } from '../src/radio.js';
-import { parse } from '../src/prowords.js';
+import { parse, nearEnd, quotedEnd } from '../src/prowords.js';
 import { makeRouter } from '../src/router.js';
 import { setExporter, memoryExporter, attr } from '../src/trace.js';
 import { metrics } from '../evals/calibrate.js';
@@ -83,6 +83,118 @@ test('noise: a misheard "a vast" only interrupts while the dispatcher is speakin
   k.radio.say('A long report about the login timeout.');
   await k.hear('A vast.');
   assert.ok(k.tones.includes('stop'), 'the misheard form interrupts while speaking');
+});
+
+test('noise: a sound-alike of the end phrase ends the order; everyday order words do not', () => {
+  // fm-014: "fire" heard as "fight", with "the cannons" intact.
+  assert.deepEqual(parse('In galley api add request logging, fight the cannons.', pack), { ended: true, body: 'In galley api add request logging', intent: null });
+  for (const said of ['fiyah the cannons', 'five the cannons', 'fires the cannons']) {
+    assert.equal(parse(`In galley api add a footer, ${said}.`, pack).ended, true, said);
+  }
+  // The anchor words must be exact, and an everyday word an order can end on never counts.
+  for (const said of ['add sound effects for the cannons', 'in the game fix the cannons', 'fill the cannons', 'fight the cannon crew', 'fight the canyons']) {
+    assert.equal(parse(said, pack).ended, false, said);
+  }
+  assert.equal(nearEnd('fight the cannons', pack), 'fight the cannons');
+  assert.equal(nearEnd('free the cannons', pack), null);
+  assert.equal(nearEnd('fire the cannons', pack), null, 'the exact phrase is not a near miss');
+  // Mid-sentence it is just words.
+  assert.equal(parse('In compass ui the boss should fight the cannons on level two', pack).ended, false);
+});
+
+test('noise: a quoted end phrase is part of the order, not its end', async () => {
+  // fm-022: the end phrase as the object of "to", no pause before it.
+  assert.equal(parse('In anchor cli change the sign off message to over and out.', pack).ended, false);
+  assert.equal(quotedEnd('change the sign off message to over and out', 'over and out', pack), true);
+  assert.equal(parse('a boss level called fight the cannons', pack).ended, false);
+  assert.equal(parse('Add a button labelled fire the cannons', pack).ended, false);
+  assert.equal(parse('Set the banner text to "over and out".', pack).ended, false, 'quotation marks');
+  // A pause (punctuation) before it is an ending, even after a cue word.
+  assert.equal(parse('Move the save button to the left, over and out.', pack).ended, true);
+  assert.deepEqual(parse('In anchor cli change the sign off message to over and out, fire the cannons.', pack),
+    { ended: true, body: 'In anchor cli change the sign off message to over and out', intent: null });
+  assert.deepEqual(parse('Change it to "over and out". Fire the cannons.', pack), { ended: true, body: 'Change it to "over and out".', intent: null });
+  // Through the radio: the quote waits in the draft, the next end phrase sends all of it.
+  const n = net();
+  await n.hear('In galley api change the sign off message to over and out.');
+  assert.deepEqual(n.routed, []);
+  await n.hear('Fire the cannons.');
+  assert.deepEqual(n.routed, ['In galley api change the sign off message to over and out.']);
+});
+
+test('crosstalk: a passer-by over a report is held, not cut in; the operator still cuts in', async () => {
+  const report = (n) => {
+    const t = n.radio.store.createThread({ project: 'galley-api', cwd: '/p/galley-api', title: 'Fix login timeout', role: 'fix', callsign: 'Bones' });
+    n.radio.store.enqueue({ kind: 'report', threadId: t.id, brief: { headline: 'Fixed the login timeout. All tests pass.', details: ['The session lifetime is now thirty minutes.'], ask: 'Shall I commit it?' } });
+    n.radio.setSpeakers(1);
+  };
+  const events = (n) => { const ev = []; const out = n.radio.out; n.radio.out = (e) => { ev.push(e); out(e); }; return ev; };
+
+  // fm-049: a stranger's sentence pauses the report but does not stop it or become an order.
+  const a = net();
+  report(a);
+  const ev = events(a);
+  await a.hear('parley');
+  await a.hear("Yeah, I'll be there at six.");
+  assert.ok(!a.tones.includes('stop'), 'not an interrupt');
+  assert.equal(a.radio.draft, null, 'not kept as an order');
+  assert.equal(a.radio.mode, 'briefing', 'the report is still on the air');
+  assert.ok(ev.some((e) => e.type === 'pause'));
+  // Nothing more is said: the burst is dropped and playback carries on.
+  const before = ev.length;
+  await a.radio.dropped();
+  assert.ok(ev.slice(before).some((e) => e.type === 'resume'));
+  assert.equal(a.radio.crosstalk, null);
+
+  // The quiet timer drops it too.
+  const b = net();
+  b.radio.config.crosstalkMs = 5;
+  report(b);
+  const evb = events(b);
+  await b.hear('parley');
+  await b.hear('Did you see the game last night?');
+  await new Promise((r) => setTimeout(r, 30));
+  await b.radio.chain;
+  assert.ok(evb.some((e) => e.type === 'resume'));
+  assert.ok(!b.tones.includes('stop'));
+
+  // The operator, even after a stray burst: anything on the report, a crew member, a ship or a barge-in word cuts in.
+  for (const said of ['Hang on, I wanted it at sixty.', 'The session lifetime should be an hour.', 'Bones, leave it uncommitted.', 'In galley api also add a test.']) {
+    const c = net();
+    report(c);
+    await c.hear('parley');
+    await c.hear('Yeah, see you then.');
+    assert.ok(!c.tones.includes('stop'), `held before: ${said}`);
+    await c.hear(said);
+    assert.ok(c.tones.includes('stop'), `cuts in: ${said}`);
+    assert.deepEqual(c.radio.draft, [said], 'the stray burst is not glued to the order');
+    assert.equal(c.radio.crosstalk, null);
+  }
+  // A held burst never blocks a command or the interrupt word.
+  const d = net();
+  report(d);
+  await d.hear('parley');
+  await d.hear('Sure, sounds good to me.');
+  await d.hear('Avast.');
+  assert.ok(d.tones.includes('stop'));
+  // Typed text is never crosstalk.
+  const e = net();
+  report(e);
+  await e.hear('parley');
+  await e.radio.hear('Yeah, I will be there at six.', { voice: false });
+  await e.radio.chain;
+  assert.deepEqual(e.radio.draft, ['Yeah, I will be there at six.']);
+});
+
+test('router: a field the model adds outside the schema is ignored (fm-117, recorded live)', async () => {
+  const route = makeRouter({ routerModel: 'haiku' }, pack.roles, {
+    ask: async () => ({ project: 'galley-api', thread: 'new', title: 'Changelog', instruction: 'Update the changelog.', readback: 'Update the changelog.', role: 'write', clarify: '', effort: '', instruction_model: '', model: '', session: '' }),
+  });
+  const r = await route({ text: 'In galley api update the changelog', projects: PROJECTS, threads: [], sessions: [] });
+  assert.equal(r.project.name, 'galley-api');
+  assert.equal(r.instruction, 'Update the changelog.');
+  assert.equal(r.model, undefined);
+  assert.ok(!('instruction_model' in r));
 });
 
 test('trace: utterances and router calls become OpenTelemetry gen_ai spans', async () => {

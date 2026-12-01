@@ -19,9 +19,11 @@
 //
 //   node evals/run-deterministic.js             both passes, writes evals/results/deterministic.json
 //   node evals/run-deterministic.js --record    pass 2 against the live model; rewrites the replay file
+//   node evals/run-deterministic.js --record-missing   replays what is recorded, asks the live model only
+//                                               for router calls with no recorded answer, and saves both
 //   node evals/run-deterministic.js --trace     also writes pass 2's OpenTelemetry spans to evals/results/traces.jsonl
 import { writeFileSync, mkdirSync, existsSync } from 'node:fs';
-import { runCase, loadJsonl, PROJECTS, sessionsAt, schemaErrors, ROUTE_SCHEMA, SORT_SCHEMA, ROUTER_MODEL } from './world.js';
+import { runCase, loadJsonl, PROJECTS, PEER_PROJECTS, sessionsAt, schemaErrors, ROUTE_SCHEMA, SORT_SCHEMA, ROUTER_MODEL } from './world.js';
 import { setExporter, fileExporter } from '../src/trace.js';
 
 const args = new Set(process.argv.slice(2));
@@ -35,8 +37,8 @@ const RESULTS = args.has('--oracle-only') ? here('./results/deterministic-oracle
 export const BUDGET = { caseP95Ms: 25, routerP95Ms: 8000 };
 // Floors for the model's routing accuracy on the replayed answers. Set just
 // under the recorded baseline, so a prompt or model change that routes worse fails.
-// Recorded baseline (haiku, 2026-12-01): routeAction 41/41, project 38/38,
-// role 37/38, crew 36/37, session 38/38, thread 38/38.
+// Recorded baseline (haiku, 2026-12-01, 180 cases): routeAction 73/73,
+// project 70/70, role 66/70, crew 65/69, session 70/70, thread 70/70.
 export const FLOORS = { routeAction: 0.95, project: 0.95, role: 0.9, crew: 0.9, session: 0.95, thread: 0.95 };
 
 const pct = (x) => `${(100 * x).toFixed(1)}%`;
@@ -47,7 +49,7 @@ export const p95 = (xs) => {
 };
 
 const cases = loadJsonl(DATASET);
-const projectNames = new Set(PROJECTS.map((p) => p.name));
+const projectNames = new Set([...PROJECTS, ...PEER_PROJECTS].map((p) => p.name));
 const sessionTitles = new Set(sessionsAt(Date.now()).map((s) => s.title));
 
 // Checks that hold for every case, whichever router is used.
@@ -61,11 +63,17 @@ function invariants(c, o) {
   if (o.session && !sessionTitles.has(o.session)) fails.push(`picked up a session that does not exist: ${o.session}`);
   if (o.crew && o.role && o.freeRoleExisted(o.role) && o.crewRole !== o.role) fails.push(`crew ${o.crew} (${o.crewRole}) took ${o.role} work while a ${o.role} hand was free`);
   for (const r of o.rawOutputs) {
-    const errs = 'kind' in (r.output ?? {}) ? schemaErrors(r.output, SORT_SCHEMA) : schemaErrors(r.output, ROUTE_SCHEMA);
+    // A missing, mistyped or out-of-enum field can break the dispatcher: a
+    // hard failure. A field the schema does not have is ignored by the router
+    // (test/evals.test.js), so it is counted as schema drift and reported.
+    const errs = schemaErrors(r.output, 'kind' in (r.output ?? {}) ? SORT_SCHEMA : ROUTE_SCHEMA).filter((e) => !e.startsWith('unexpected'));
     if (errs.length) fails.push(`router answer breaks the schema: ${errs.join('; ')}`);
   }
   return fails;
 }
+
+// Fields a router answer has that its schema does not (ignored, but counted).
+const drift = (o) => o.rawOutputs.flatMap((r) => schemaErrors(r.output, 'kind' in (r.output ?? {}) ? SORT_SCHEMA : ROUTE_SCHEMA).filter((e) => e.startsWith('unexpected')));
 
 // The case's own expectations (pass 1).
 function expectations(c, o) {
@@ -79,6 +87,10 @@ function expectations(c, o) {
   if (e.callsign) eq('thread', o.thread, e.callsign);
   if (e.create) eq('create', o.create, e.create);
   if (e.crew) eq('crew', o.crew, e.crew);
+  if ('threads_created' in e) eq('threads created', o.dispatchedNew, e.threads_created);
+  // Words the dispatcher must have said (a read-back naming the other computer, a warning).
+  for (const w of e.says ?? []) if (!o.said.join(' ').includes(w)) fails.push(`said: expected "${w}" in ${JSON.stringify(o.said.join(' '))}`);
+  for (const w of e.never_says ?? []) if (o.said.join(' ').includes(w)) fails.push(`said: did not expect "${w}" in ${JSON.stringify(o.said.join(' '))}`);
   if (e.action === 'readback' && e.route) {
     eq('project', o.project, e.route.project);
     if (e.route.session) eq('session', o.session, e.route.session);
@@ -99,13 +111,14 @@ async function passOne() {
   return rows;
 }
 
-async function passTwo(replay, recorder) {
+async function passTwo(replay, recorder, { missingOnly = false } = {}) {
   const rows = [];
   const record = recorder ? [] : null;
   for (const c of cases) {
-    const o = await runCase(c, recorder ? { router: 'live', recorder: (r) => record.push(r) } : { router: 'replay', replay });
+    const mode = missingOnly ? { router: 'replay', replay, fallback: 'live' } : { router: 'live' };
+    const o = await runCase(c, recorder ? { ...mode, recorder: (r) => record.push(r) } : { router: 'replay', replay });
     const fails = invariants(c, o);
-    const row = { id: c.id, fails, unrecorded: o.missing.length > 0 };
+    const row = { id: c.id, fails, unrecorded: o.missing.length > 0, drift: drift(o) };
     // A known failure of the deterministic layer never reaches the router; it is counted in pass 1.
     const r = c.known_failure ? null : c.expected.route;
     if (r) {
@@ -136,19 +149,22 @@ const caseP95 = p95(one.map((r) => r.ms));
 
 let replay = new Map();
 if (existsSync(REPLAY)) for (const e of loadJsonl(REPLAY)) replay.set(e.key, e);
-const recording = args.has('--record');
+const missingOnly = args.has('--record-missing');
+const recording = args.has('--record') || missingOnly;
 if (args.has('--trace')) {
   mkdirSync(here('./results/'), { recursive: true });
   writeFileSync(here('./results/traces.jsonl'), '');
   setExporter(fileExporter(here('./results/traces.jsonl')));
 }
 // --oracle-only skips pass 2 (used to measure the deterministic layer of an older commit).
-const { rows: two, record } = args.has('--oracle-only') ? { rows: [], record: null } : await passTwo(replay, recording);
+const { rows: two, record } = args.has('--oracle-only') ? { rows: [], record: null } : await passTwo(replay, recording, { missingOnly });
 if (recording) {
   mkdirSync(here('./fixtures/'), { recursive: true });
-  writeFileSync(REPLAY, `${record.map((r) => JSON.stringify(r)).join('\n')}\n`);
-  replay = new Map(record.map((r) => [r.key, r]));
-  console.log(`Recorded ${record.length} live router answers to evals/fixtures/router-replay.jsonl`);
+  // One entry per key: two cases can make the same router call.
+  const unique = [...new Map(record.map(({ replayed, ...r }) => [r.key, r])).values()];
+  writeFileSync(REPLAY, `${unique.map((r) => JSON.stringify(r)).join('\n')}\n`);
+  replay = new Map(unique.map((r) => [r.key, r]));
+  console.log(`Recorded ${record.length} router answers (${record.filter((r) => !r.replayed).length} asked live now) to evals/fixtures/router-replay.jsonl`);
 }
 setExporter(null);
 const routerP95 = p95(two.flatMap((r) => r.routerMs));
@@ -182,7 +198,9 @@ const result = {
   ranAt: new Date().toISOString(),
   dataset: { cases: cases.length, categories: [...new Set(cases.map((c) => c.category))] },
   pass1: { pass: by('pass').length, fail: by('fail').length, xfail: by('xfail').length, xpass: by('xpass').length, p95Ms: Number(caseP95.toFixed(3)) },
-  pass2: { router: recording ? 'live' : 'replay', model: ROUTER_MODEL, recorded: replay.size, invariantFailures: two.filter((x) => x.fails.length).length, accuracy, routerP95Ms: routerP95 },
+  pass2: { router: missingOnly ? 'replay + live for new cases' : recording ? 'live' : 'replay', model: ROUTER_MODEL, recorded: replay.size, invariantFailures: two.filter((x) => x.fails.length).length, accuracy, routerP95Ms: routerP95,
+    routerCalls: two.reduce((n, r) => n + r.routerMs.length, 0),
+    schemaDrift: two.filter((r) => r.drift?.length).map((r) => ({ id: r.id, fields: r.drift })) },
   budget: BUDGET,
   floors: FLOORS,
   modes,
@@ -196,7 +214,7 @@ writeFileSync(RESULTS, `${JSON.stringify(result, null, 2)}\n`);
 
 console.log(`Deterministic eval: ${cases.length} cases`);
 console.log(`  pass 1 (oracle router):  ${result.pass1.pass} pass, ${result.pass1.xfail} known failures, ${result.pass1.fail} fail, ${result.pass1.xpass} unexpected passes; p95 ${caseP95.toFixed(2)} ms (budget ${BUDGET.caseP95Ms} ms)`);
-console.log(`  pass 2 (${result.pass2.router} ${ROUTER_MODEL} router): ${result.pass2.invariantFailures} invariant failures; router p95 ${routerP95} ms (budget ${BUDGET.routerP95Ms} ms)`);
+console.log(`  pass 2 (${result.pass2.router} ${ROUTER_MODEL} router): ${result.pass2.invariantFailures} invariant failures; router p95 ${routerP95} ms (budget ${BUDGET.routerP95Ms} ms); schema drift in ${result.pass2.schemaDrift.length} answers`);
 for (const [k, a] of Object.entries(accuracy)) console.log(`    ${k.padEnd(12)} ${pct(a.rate).padStart(6)}  (${a.ok}/${a.n}, floor ${pct(FLOORS[k])})`);
 if (gate.length) {
   console.log(`\nGATE FAILED (${gate.length}):`);

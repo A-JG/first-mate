@@ -10,6 +10,8 @@ const read = (p) => (existsSync(here(p)) ? JSON.parse(readFileSync(here(p), 'utf
 const det = read('./results/deterministic.json');
 const cal = read('./results/calibration.json');
 const base = read('./results/baseline-e24b097.json');
+// The code of the first eval pull request, run on this dataset (the stress cases included).
+const base2 = read('./results/baseline-8b56ac1.json');
 const calHaiku = read('./results/calibration-haiku.json');
 const pct = (x) => `${(100 * x).toFixed(1)}%`;
 const mark = (ok) => (ok ? 'pass' : '**FAIL**');
@@ -37,9 +39,10 @@ if (det) {
   lines.push(`| p95 time per case | ${p1.p95Ms.toFixed(2)} ms | budget ${det.budget.caseP95Ms} ms: ${mark(p1.p95Ms <= det.budget.caseP95Ms)} |`, '');
   if (base) {
     lines.push('Before and after the fixes this suite led to:', '');
-    lines.push('| Code | Pass | Known failures | Fail |', '|---|---|---|---|');
-    lines.push(`| \`e24b097\` (main before this work) | ${base.pass1.pass} | ${base.pass1.xfail} | ${base.pass1.fail} |`);
-    lines.push(`| With the fixes (the code these runs used) | ${p1.pass} | ${p1.xfail} | ${p1.fail} |`, '');
+    lines.push('| Code | Cases | Pass | Known failures | Fail |', '|---|---|---|---|---|');
+    lines.push(`| \`e24b097\` (main before the evals) | ${base.dataset.cases} | ${base.pass1.pass} | ${base.pass1.xfail} | ${base.pass1.fail} |`);
+    if (base2) lines.push(`| \`8b56ac1\` (the first eval pull request), on the stress cases too | ${base2.dataset.cases} | ${base2.pass1.pass} | ${base2.pass1.xfail} | ${base2.pass1.fail} |`);
+    lines.push(`| With the fixes (the code these runs used) | ${det.dataset.cases} | ${p1.pass} | ${p1.xfail} | ${p1.fail} |`, '');
   }
   lines.push('By failure mode (a case can probe more than one):', '');
   lines.push('| Failure mode | Cases | Pass | Known failure | Fail |', '|---|---|---|---|---|');
@@ -49,14 +52,19 @@ if (det) {
   lines.push('');
   const p2 = det.pass2;
   lines.push(`## Routing accuracy: the real router, ${p2.model}, recorded answers replayed`, '');
-  lines.push(`${p2.recorded} live answers recorded with \`npm run eval:record\` and replayed in CI. Schema, project, session and thread existence and the safety invariants are hard checks; accuracy has floors just under the recorded baseline.`, '');
+  lines.push(`${p2.recorded} live answers recorded with \`npm run eval:record\` (new cases with \`npm run eval:record:missing\`) and replayed in CI. Schema, project, session and thread existence and the safety invariants are hard checks; accuracy has floors just under the recorded baseline.`, '');
   lines.push('| Metric | Score | Floor | Gate |', '|---|---|---|---|');
   lines.push(`| Invariant failures (schema, existence, safety) | ${p2.invariantFailures} | 0 | ${mark(p2.invariantFailures === 0)} |`);
   const names = { routeAction: 'Routed vs asked (clarify) correctly', project: 'Project', role: 'Crew trade (role)', crew: 'Crew member', session: 'Session pick-up', thread: 'Continue an open thread' };
   for (const [k, a] of Object.entries(p2.accuracy)) {
     lines.push(`| ${names[k] ?? k} | ${pct(a.rate)} (${a.ok}/${a.n}) | ${pct(det.floors[k])} | ${mark(a.rate >= det.floors[k])} |`);
   }
-  lines.push(`| Router p95 latency (recorded) | ${p2.routerP95Ms} ms | budget ${det.budget.routerP95Ms} ms | ${mark(p2.routerP95Ms <= det.budget.routerP95Ms)} |`, '');
+  lines.push(`| Router p95 latency (recorded) | ${p2.routerP95Ms} ms | budget ${det.budget.routerP95Ms} ms | ${mark(p2.routerP95Ms <= det.budget.routerP95Ms)} |`);
+  if (p2.schemaDrift) lines.push(`| Answers with a field outside the schema (ignored by the router) | ${p2.schemaDrift.length} of ${p2.routerCalls} | reported | not gated |`);
+  lines.push('');
+  if (p2.schemaDrift?.length) {
+    lines.push(`Schema drift: ${p2.schemaDrift.map((d) => `\`${d.id}\` (${d.fields.join(', ')})`).join('; ')}. The router reads only its own fields, so the extra field changes nothing; a missing or invalid field would fail the gate.`, '');
+  }
   if (det.routingMisses.length) {
     lines.push('Routing misses:', '');
     for (const m of det.routingMisses) {
@@ -84,6 +92,7 @@ if (cal) {
     const label = { tpr: 'TPR (passes passed)', tnr: 'TNR (fails failed)', kappa: "Cohen's kappa" }[k];
     lines.push(`| ${label} | ${a[k].toFixed(3)} | ${cal.bySplit.dev[k].toFixed(3)} | ${cal.bySplit.test[k].toFixed(3)} | >= ${cal.targets[k]} | ${mark(a[k] >= cal.targets[k])} |`);
   }
+  if (cal.p95Ms) lines.push(`| Judge latency (recorded) | median ${cal.medianMs} ms, p95 ${cal.p95Ms} ms | | | not gated | |`);
   lines.push('');
   if (a.kappa === 1) lines.push('Perfect agreement means these traces cannot yet tell a good judge from a perfect one. Harder borderline traces, labels from a person, and real router mistakes would make the calibration stricter.', '');
   if (calHaiku) {

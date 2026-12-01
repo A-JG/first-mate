@@ -91,6 +91,8 @@ if (isMain) {
     all,
     bySplit,
     medianMs: (() => { const ms = verdicts.map((v) => v.ms).filter(Number.isFinite).sort((a, b) => a - b); return ms.length ? ms[Math.floor(ms.length / 2)] : null; })(),
+    // Recorded with six verdicts asked at once, so a little slower than one at a time.
+    p95Ms: (() => { const ms = verdicts.map((v) => v.ms).filter(Number.isFinite).sort((a, b) => a - b); return ms.length ? ms[Math.min(ms.length - 1, Math.ceil(0.95 * ms.length) - 1)] : null; })(),
     disagreements: disagreements.map((d) => ({ id: d.id, label: d.label, verdict: d.verdict, failure: d.failure, critique: d.critique })),
     gate: { ok: problems.length === 0, problems },
   };
@@ -105,6 +107,7 @@ if (isMain) {
   console.log(`  label fail  ${String(all.fp).padStart(10)}  ${String(all.tn).padStart(10)}`);
   console.log(`  TPR ${f(all.tpr)} (>= ${TARGETS.tpr})  TNR ${f(all.tnr)} (>= ${TARGETS.tnr})  kappa ${f(all.kappa)} (>= ${TARGETS.kappa})  accuracy ${f(all.accuracy)}`);
   for (const [s, m] of Object.entries(bySplit)) console.log(`  ${s.padEnd(4)} n=${m.n} TPR ${f(m.tpr)} TNR ${f(m.tnr)} kappa ${f(m.kappa)}`);
+  if (result.p95Ms !== null) console.log(`  judge latency (recorded): median ${result.medianMs} ms, p95 ${result.p95Ms} ms`);
   for (const d of disagreements) console.log(`  disagrees ${d.id}: label ${d.label}, judge ${d.verdict}: ${d.critique}`);
   if (problems.length) {
     console.log(`\nCALIBRATION GATE FAILED:\n${problems.map((p) => `  - ${p}`).join('\n')}`);
