@@ -7,3 +7,5 @@ tts/.venv/
 tts/voices/
 auditions/
 __pycache__/
+evals/results/*
+!evals/results/baseline-e24b097.json

@@ -4,6 +4,7 @@ import { readdirSync, statSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { homedir } from 'node:os';
 import { askJson } from './claude.js';
+import { withSpan, SpanKind, captureContent } from './trace.js';
 
 const expand = (p) => (p.startsWith('~') ? join(homedir(), p.slice(1)) : p);
 
@@ -64,7 +65,7 @@ export function ago(ms, now = Date.now()) {
 
 const slug = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
 
-const SCHEMA = {
+export const SCHEMA = {
   type: 'object',
   properties: {
     project: { type: 'string' },
@@ -80,7 +81,33 @@ const SCHEMA = {
   required: ['project', 'thread', 'title', 'instruction', 'readback'],
 };
 
-export function makeRouter(config, roles = null) {
+// One structured model call, traced as an OpenTelemetry GenAI client span.
+// `ask` is askJson, or a stand-in (the evals replay recorded answers).
+async function tracedAsk(ask, operation, args, after) {
+  const model = args.model;
+  return withSpan(`chat ${model}`, {
+    'gen_ai.operation.name': 'chat',
+    'gen_ai.provider.name': 'anthropic',
+    'gen_ai.system': 'anthropic',
+    'gen_ai.request.model': model,
+    'gen_ai.output.type': 'json',
+    'firstmate.routing.operation': operation,
+    ...(captureContent() ? { 'firstmate.routing.prompt': args.prompt } : {}),
+  }, async (span) => {
+    const meta = {};
+    const r = await ask({ ...args, meta });
+    span.setAttributes({
+      'gen_ai.response.model': meta.model,
+      'gen_ai.usage.input_tokens': meta.usage?.input_tokens,
+      'gen_ai.usage.output_tokens': meta.usage?.output_tokens,
+    });
+    after?.(span, r);
+    return r;
+  }, { kind: SpanKind.CLIENT });
+}
+
+// deps.ask replaces askJson (the evals replay recorded router answers through it).
+export function makeRouter(config, roles = null, { ask = askJson } = {}) {
   const roleList = roles ? Object.entries(roles).map(([k, v]) => `  - "${k}": ${v}`).join('\n') : '';
   const schema = roles
     ? { ...SCHEMA, properties: { ...SCHEMA.properties, role: { type: 'string', enum: Object.keys(roles) } } }
@@ -98,14 +125,23 @@ export function makeRouter(config, roles = null) {
       : '(none)';
     const hint = near ? `\n\nIf the instruction names no project, it is for "${near}".` : '';
     const prompt = `Projects:\n${projectLines}\n\nOpen threads:\n${threadLines}${sessionLines}${hint}\n\nDictated instruction:\n${text}`;
-    const r = await askJson({
+    const r = await tracedAsk(ask, 'route', {
       bin: config.claudeBin,
       model: config.routerModel ?? 'haiku',
       system: SYSTEM + roleRule + (create === 'project' ? NEW_PROJECT : create === 'thread' ? NEW_THREAD : ''),
       prompt,
       schema,
       cwd: config.dataDir,
-    });
+    }, (span, out) => span.setAttributes({
+      'firstmate.routing.create': create ?? undefined,
+      'firstmate.routing.project': out.project,
+      'firstmate.routing.thread': out.thread,
+      'firstmate.routing.role': out.role,
+      'firstmate.routing.session': out.session,
+      'firstmate.routing.clarify': Boolean(out.clarify),
+      'firstmate.routing.model': out.model,
+      'firstmate.routing.effort': out.effort,
+    }));
     if (create === 'project') {
       const name = slug(r.project ?? '');
       if (!name) return { clarify: r.clarify || 'What should the new project be called?' };
@@ -151,7 +187,7 @@ const SORT_SCHEMA = {
   required: ['kind'],
 };
 
-export function makeSorter(config) {
+export function makeSorter(config, { ask = askJson } = {}) {
   return async function sort({ said, report, heard, unheard, thread }) {
     const prompt = [
       `The agent works on project "${thread?.project ?? 'unknown'}", task "${thread?.title ?? ''}".`,
@@ -160,14 +196,14 @@ export function makeSorter(config) {
       unheard.trim() ? `Not yet heard: "${unheard.trim()}"` : '',
       `Then they said: "${said}"`,
     ].filter(Boolean).join('\n');
-    const r = await askJson({
+    const r = await tracedAsk(ask, 'sort_interruption', {
       bin: config.claudeBin,
       model: config.routerModel ?? 'haiku',
       system: SORT_SYSTEM,
       prompt,
       schema: SORT_SCHEMA,
       cwd: config.dataDir,
-    });
+    }, (span, out) => span.setAttribute('firstmate.routing.interruption_kind', out.kind));
     return { kind: ['reply', 'new', 'resume', 'drop'].includes(r.kind) ? r.kind : 'reply' };
   };
 }
