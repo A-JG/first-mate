@@ -232,3 +232,11 @@ test('H4 r4 finding 5: a web search names its query in backticks, shortened', ()
   assert.equal(describeRequest('WebSearch', { query: 'node test runner' }).summary, 'search the web for `node test runner`.');
   assert.equal(describeRequest('WebSearch', { query: 'a `b` c' }).summary, "search the web for `a 'b' c`.");
 });
+
+// ---- Finding 6: salvage reads words a quote or backslash split ----
+
+test('H4 r4 finding 6: an unreadable line warns about a step whose name a quote or backslash splits', () => {
+  assert.match(unread('echo \'hi; m"v" ~/.ssh /tmp/x').summary, /moves `~\/\.ssh`/);
+  assert.match(unread("echo 'hi; m\\v ~/.ssh /tmp/x").summary, /moves `~\/\.ssh`/);
+  assert.match(unread('echo \'hi; tee ~/"/.ssh/authorized_keys"').summary, /SSH folder/);
+});

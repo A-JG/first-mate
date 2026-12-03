@@ -109,10 +109,13 @@ const SINK = /^\/dev\/(null|stdout|stderr|tty|fd\/[12])$/;
 // Home and system folders: moving, emptying or overwriting these is a risk.
 const HOME = /^(?:~|\$HOME|\$\{HOME\}|\/home\/[^/]+|\/root|\/Users\/[^/]+)(?:\/|$)/;
 const SYSTEM = /^\/(?:$|(?:etc|usr|bin|sbin|lib|lib32|lib64|boot|var|opt|dev|sys|proc|srv|System|Library|Applications)(?:\/|$))/;
-const homeOrSystem = (p) => HOME.test(p) || SYSTEM.test(p);
+// "~//.ssh" is "~/.ssh".
+const oneSlash = (p) => String(p).replace(/\/{2,}/g, '/');
+const homeOrSystem = (p) => HOME.test(oneSlash(p)) || SYSTEM.test(oneSlash(p));
 
 // Where a write lands, said plainly when it is somewhere that matters.
-function writeRisk(p) {
+function writeRisk(path) {
+  const p = oneSlash(path);
   if (/^(?:~|\$HOME|\$\{HOME\}|\/home\/[^/]+|\/root|\/Users\/[^/]+)\/\.ssh(?:\/|$)/.test(p)) return `writes to your SSH folder at ${said(p)}`;
   if (/^(?:~|\$HOME|\$\{HOME\}|\/home\/[^/]+|\/root|\/Users\/[^/]+)\/\.[^/]/.test(p)) return `writes to the start-up or settings file ${said(p)}`;
   if (/^\/etc(?:\/|$)/.test(p)) return `writes to the system file ${said(p)}`;
