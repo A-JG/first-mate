@@ -2,7 +2,8 @@
 // it end the transmission, who is it addressed to.
 
 // The same text is normalized several times per utterance (end phrase,
-// addressing, quotes), so the last few results are kept per pack.
+// addressing, quotes; scrub() tries many word windows), so the last results
+// are kept per pack.
 const memo = new WeakMap();
 
 export function normalize(text, pack) {
@@ -17,7 +18,7 @@ export function normalize(text, pack) {
     return s;
   };
   const out = swap(swap(` ${text.toLowerCase()} `).replace(/['’]/g, '').replace(/[^a-z0-9]+/g, ' ')).trim();
-  if (seen.size >= 64) seen.delete(seen.keys().next().value);
+  if (seen.size >= 1024) seen.delete(seen.keys().next().value);
   seen.set(text, out);
   return out;
 }
