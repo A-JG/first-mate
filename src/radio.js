@@ -14,7 +14,7 @@
 // where; what the operator says next is sorted (a reply to that agent, a new
 // thread, or carry on) and read back, and the interrupted report picks up
 // again afterwards.
-import { parse, address, leading, normalize, scrub } from './prowords.js';
+import { parse, address, leading, normalize, scrub, exactYes } from './prowords.js';
 import { LINES } from './lines.js';
 import { withSpan, captureContent } from './trace.js';
 
@@ -396,6 +396,7 @@ export class Radio {
     }
 
     // Typed, or spoken while the dispatcher is quiet.
+    const whole = text;
     const rest = this.#interruptRest(text);
     if (rest !== null) {
       this.#clearCrosstalk();
@@ -409,6 +410,9 @@ export class Radio {
     }
 
     let p = parse(text, this.pack);
+    // R16: yes is held to its exact forms on the whole utterance: "Avast, aye
+    // aye." interrupts, and is asked again, never a yes.
+    if (p.intent === 'yes' && text !== whole && !exactYes(whole, this.pack)) p = { ...p, intent: null, notYes: true };
     // A misheard "avast" ("a vast", "uh-vast") only interrupts while the
     // dispatcher speaks (#interruptRest); otherwise it is ordinary words.
     if (p.intent === 'interrupt') p = { ...p, intent: null };

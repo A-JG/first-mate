@@ -8,7 +8,7 @@ import { Store } from '../src/store.js';
 import { Agents } from '../src/agents.js';
 import { Radio } from '../src/radio.js';
 import { parse, scrub, exactYes } from '../src/prowords.js';
-import { describeRequest, claim } from '../src/brief.js';
+import { describeRequest, claim, extractBrief } from '../src/brief.js';
 import { Pairing } from '../src/net.js';
 import { withSpan, setExporter } from '../src/trace.js';
 import { gateProblems, metrics } from '../evals/calibrate.js';
@@ -591,4 +591,107 @@ test('R9b: wrappers are not counted as programs and the program they run is alwa
     assert.ok(d.summary.length <= 220, `${d.summary.length}: ${d.summary}`);
     assert.match(d.summary, /kubectl|tool0/);
   }
+});
+
+// ---- Round-3 H4 review (fix round 4) ----
+
+test('R9 round-3 finding 1: the agent\'s description never costs a fact', () => {
+  const command = 'mv ~/.ssh /tmp/x 2>/tmp/log';
+  const facts = 'run a compound command using `mv`, which moves `~/.ssh` and writes to `/tmp/log`.';
+  for (const description of [
+    'Rotating the build logs so the next test run starts clean; nothing outside the project is touched.',
+    `Rotating the build logs ${'and tidying '.repeat(7)}now.`,
+    undefined,
+  ]) {
+    const r = describeRequest('Bash', { command, description });
+    assert.ok(r.summary.startsWith(facts), `the full wording, claim or not: ${r.summary}`);
+    assert.ok(`${r.summary} ${MORE}`.length <= 220, r.summary);
+    assert.equal(r.more, true);
+  }
+  // A claim that fits beside the full wording is still said.
+  assert.equal(describeRequest('Bash', { command, description: 'Rotate logs.' }).summary, `${facts} The agent says: Rotate logs.`);
+  // Where the wording must be shortened anyway, the claim does not make it shorter.
+  const long = Array.from({ length: 6 }, (_, i) => `mv ~/.config/app${i} /tmp/app${i}`).join(' && ');
+  const bare = describeRequest('Bash', { command: long }).summary;
+  const withClaim = describeRequest('Bash', { command: long, description: 'x '.repeat(55) }).summary;
+  assert.ok(withClaim.startsWith(bare), `${withClaim} / ${bare}`);
+});
+
+test('R9 round-3 finding 2: a function body, $\'…\' quoting and an unreadable line drop no step', () => {
+  const cases = [
+    ['function f { kubectl delete ns prod; }; f', /`kubectl delete`.*which deletes cluster or cloud resources/],
+    ['function f { mv ~/.ssh /tmp/x; }; f', /`mv`.*which moves `~\/\.ssh`/],
+    ['f() { kubectl delete ns prod; }; f', /`kubectl delete`.*which deletes cluster or cloud resources/],
+    ['function f() { rm -rf ~; }; f', /`rm`.*which deletes files/],
+    ["echo $'\\''; mv ~/.ssh /tmp/x; echo $'\\''", /`mv`.*which moves `~\/\.ssh`/],
+  ];
+  for (const [command, re] of cases) assert.match(describeRequest('Bash', { command }).summary, re, command);
+  // The name in a definition is not a program run there.
+  assert.doesNotMatch(describeRequest('Bash', { command: 'f() { ls; }' }).summary, /`f`/);
+  // Quotes or a substitution never closed: nothing found is named as if it were the whole command.
+  for (const command of ["echo 'abc; rm -rf ~", 'echo "hi; mv ~/.ssh /tmp', 'echo $(rm -rf ~', 'ls; echo `rm x', "echo $'\\'; mv ~/.ssh /tmp/x"]) {
+    const r = describeRequest('Bash', { command });
+    assert.match(r.summary, /^run a command I can't read in full[,.]/, command);
+    assert.doesNotMatch(r.summary, /`(echo|ls)`/, command);
+    assert.equal(r.more, true, command);
+  }
+});
+
+test('R16 round-3 finding 4: "avast" with "aye aye" is not a yes, to an approval or a read-back', async () => {
+  for (const u of ['Avast, aye aye.', 'Avast. Aye aye.', 'avast ye aye aye']) {
+    assert.equal(exactYes(u, pack), false, u);
+    const n = net();
+    await n.ask('rm -rf ~', 'Clean up');
+    await n.hear('parley');
+    await n.hear(u);
+    assert.deepEqual(n.approvals, [], `not approved on "${u}"`);
+    assert.equal(n.store.queue.length, 1, 'the request still waits');
+    const m = net();
+    await m.hear('In harbor add a footer, fire the cannons.');
+    await m.hear(u);
+    assert.equal(m.turns.length, 0, `nothing dispatched on "${u}"`);
+  }
+});
+
+test('R17 round-3 finding 5: backticks inside a word do not get a command word past the scrub', async () => {
+  for (const t of ['Done ay`e` ay`e` now.', 'Tests pass. Av`a`st.', 'fire `t`he cannons?', 'over `and` out', '`aye` `aye`']) {
+    const spokenText = scrub(t, pack).replace(/`/g, '');
+    assert.doesNotMatch(parse(spokenText, pack).intent ?? '', /./, `${t} -> ${spokenText}`);
+    assert.doesNotMatch(` ${spokenText.toLowerCase().replace(/[^a-z]+/g, ' ')} `, / (aye aye|avast|fire the cannons|over and out) /, `${t} -> ${spokenText}`);
+  }
+  // Inside an approval's names, the word is said as "radio word" and the backticks stay balanced.
+  assert.equal(scrub('run 5 programs: `aye`, `aye`, and 3 more', pack, { keepTicks: true }), 'run 5 programs: `radio word` `radio word`, and 3 more');
+  assert.equal(scrub('use the tool `aye aye` from `x`.', pack, { keepTicks: true }), 'use the tool `radio word` from `x`.');
+  const n = net();
+  n.radio.setSpeakers(1);
+  n.report(extractBrief('<radio>\nDone ay`e` ay`e` now.\nTests pass. Av`a`st.\nASK: fire `t`he cannons?\n</radio>').headline,
+    { details: ['Tests pass. Av`a`st.'], ask: 'fire `t`he cannons?' });
+  await n.hear('parley');
+  await n.hear('more grog');
+  for (const line of n.said) {
+    assert.doesNotMatch(` ${line.toLowerCase().replace(/[^a-z]+/g, ' ')} `, / (aye aye|avast|fire the cannons) /, line);
+  }
+});
+
+test('R15 round-3 finding 9: a second, different end phrase stays in the order', () => {
+  for (const [text, body] of [
+    ['use yarn over and out fire the cannons', 'use yarn over and out'],
+    ['use yarn, fire the cannons, over and out', 'use yarn, fire the cannons'],
+  ]) {
+    const p = parse(text, pack);
+    assert.equal(p.ended, true, text);
+    assert.equal(p.body, body, text);
+  }
+});
+
+test('R15 round-3 finding 9: a later chunk of a split denial ending in a near miss stays in the reason', async () => {
+  const n = net();
+  await n.ask('rm -rf ~', 'Clean up');
+  await n.hear('parley');
+  await n.hear('Negative, use yarn');
+  assert.deepEqual(n.approvals, [{ allow: false, message: undefined }]);
+  await n.hear('and make the pirates fight the cannons');
+  assert.ok(n.radio.draft, 'the near miss does not end the words given with a denial');
+  await n.hear('fire the cannons');
+  assert.equal(n.last(), 'Bones is denied. For Bones: use yarn and make the pirates fight the cannons. Aye aye, or walk the plank?');
 });
