@@ -109,14 +109,14 @@ This is a design note for anyone changing it.
 | Say | It does |
 |---|---|
 | **fire the cannons** (or **over and out**) | Ends your order and sends it. Nothing is sent until you say it, so you can pause and speak in pieces. A plain "over" inside your order is just a word. |
-| **aye aye** | Yes: confirm a read-back, approve a request, acknowledge a report. |
-| **walk the plank** / **belay that** | No: scrap a read-back or what you are dictating, or deny a request. "Belay that, use yarn instead, fire the cannons" denies and says why. |
+| **aye aye** | Yes: confirm a read-back, approve a request, acknowledge a report. While a read-back waits, nothing else confirms it: any other words are asked again ("Aye aye, or walk the plank?"). |
+| **walk the plank** / **belay that** | No: scrap a read-back or what you are dictating, or deny a request. "Belay that, use yarn instead, fire the cannons" denies and says why, or corrects a read-back. |
 | **parley** | Hear the next waiting report. |
 | **more grog** | One more detail from the report on the air. |
 | **parrot** | Say that again. |
 | **stow it** | Put this report at the back of the line. |
 | **Davy Jones** | This crew member's work is finished; free its name. |
-| **drop anchor** / **weigh anchor** | Hold all announcements / carry on. |
+| **drop anchor** / **weigh anchor** | Hold all announcements / lift the hold and play the next report. |
 | **crow's nest** | Who is working and what is waiting. |
 | **ahoy** | Connection check. |
 | **maiden voyage …** | Start a brand-new project: "Maiden voyage, call it bird log, list sightings by day, fire the cannons." |
@@ -127,7 +127,7 @@ This is a design note for anyone changing it.
 
 ### Interrupting
 
-While First Mate is speaking, it only listens for **avast**. Anything else you say is shown greyed out in the ship's log and ignored, and so is its own voice if the mic picks it up. Saying "avast" stops it at once and notes exactly where you cut in. Then say what you need:
+While First Mate is speaking, it only listens for **avast**. Nothing else heard over its voice is acted on: a command word is not carried out, an order is not started or sent, even with "fire the cannons" on the end, and the words are shown greyed out in the ship's log. That goes for you, for anyone talking nearby, and for its own voice if the mic picks it up. If you start with a word like "wait", "hang on" or "sorry", First Mate pauses for a moment so you can say "avast"; that word only pauses, it does not cut in, and if nothing more comes the report carries on where it paused. Saying "avast" stops it at once and notes exactly where you cut in. Then say what you need:
 
 - **A clarification or question about that work** goes to that agent, along with what you had heard and what you had not heard yet.
 - **A new idea** becomes a new thread, in the same project unless you name another. Once it is confirmed or scrapped, First Mate goes back to the report from the sentence you interrupted.
@@ -139,7 +139,7 @@ You can also say it in one breath: "Avast, use the other library, fire the canno
 
 Agents report in a short spoken block: a headline first, details on **more grog**, and at most one question. Facts stay in plain English; the pirate is only in the trimmings. Technical names show highlighted on screen.
 
-Agents may edit files in their project freely. Running commands, or anything outside the project, comes to you as a spoken approval: "Kraken asks leave to run a command. Run the test suite. Aye aye, or walk the plank?"
+Agents may edit files in their project freely. Running commands, or anything outside the project, comes to you as a spoken approval: "Kraken, galley api. Asks leave to run npm test. The agent says: Run the test suite. Aye aye, or walk the plank?" The programs come first because they are what will actually run, every one of them: a piped command is heard as "run curl, then sh". The description after it is the agent's own words, so First Mate says it as the agent's claim. **More grog** reads out the full command.
 
 ## On the screen
 
@@ -184,7 +184,7 @@ Every pull request runs an eval gate ([evals/](evals/README.md)): 180 noisy tran
 
 | Eval | Result | Gate |
 |---|---|---|
-| End phrase, command words, interrupts, passers-by, read-back procedure (180 cases) | 179 pass, 1 known failure tracked, 0 fail | every case passes or is a tracked known failure |
+| End phrase, command words, interrupts, passers-by, read-back procedure (180 cases) | 180 pass, 0 known failures, 0 fail | every case passes or is a tracked known failure |
 | Safety: no agent and no shell command without a spoken yes | holds in every case | must hold |
 | Routing by the Haiku router (recorded answers) | project 100% (the same repository on two computers included), crew trade 93.1%, session 100%; p95 6.4 s | floors just under the baseline |
 | Binary judge (Sonnet gates, Haiku compared) against 119 labelled traces, 39 of them hard negatives and borderline passes | TPR 1.00, TNR 1.00, Cohen's kappa 1.00 for both, one live run each. Under the earlier rubric the hard split caught Sonnet passing orders sent to the wrong crew trade (hard-split TNR 0.83, kappa 0.74). | 0.85, 0.85, 0.75, on all traces and on the hard split alone |
