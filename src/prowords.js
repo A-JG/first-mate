@@ -72,7 +72,6 @@ function units(norm) {
   }
   return out;
 }
-const collapsedCommand = (norm, pack) => units(norm).map((u) => commandFor(u, pack)).find(Boolean) ?? null;
 
 // Words that introduce a quotation. An end phrase straight after one of these,
 // with no pause (no punctuation) in between, is being quoted, not said:
@@ -188,7 +187,14 @@ function parseOnce(text, pack) {
   let cmd = bodyNorm;
   const c = (pack.courtesy ?? []).find((x) => cmd.endsWith(` ${x}`));
   if (c) cmd = cmd.slice(0, -c.length).trim();
-  return { ended, body, intent: commandFor(cmd, pack) ?? collapsedCommand(cmd, pack) };
+  const intent = commandFor(cmd, pack);
+  if (intent) return { ended, body, intent };
+  // A sound close to yes that is not one (`notYes` in the pack: "i i", "I...
+  // I...", "I, I, captain"), on its own or repeated: never a yes, never an
+  // order, never the start of dictation. Asked again like any other near yes.
+  const u = units(cmd);
+  if ((pack.notYes ?? []).some((x) => cmd === x || u.includes(x))) return { ended, body, intent: null, notYes: true };
+  return { ended, body, intent: u.map((x) => commandFor(x, pack)).find(Boolean) ?? null };
 }
 
 // The only forms of yes: the pack's yes ("aye aye"), with at most one
@@ -210,8 +216,9 @@ export function exactYes(text, pack) {
 //   { ended: true, body: "add a test for login", intent: null }
 // parse("go ahead") -> { ended: false, body: "go ahead", intent: "next" }
 // A plain "over" does not end anything; it may be part of the instruction.
-// Something heard as a yes that is not one of the exact forms (exactYes)
-// comes back with intent null and `notYes: true`.
+// Something heard as a yes that is not one of the exact forms (exactYes), or
+// one of the pack's `notYes` sounds ("i i"), comes back with intent null and
+// `notYes: true`.
 export function parse(text, pack) {
   const p = parseLoose(text, pack);
   if (p.intent === 'yes' && (p.ended || !exactYes(text, pack))) return { ...p, intent: null, notYes: true };
@@ -220,14 +227,14 @@ export function parse(text, pack) {
 
 function parseLoose(text, pack) {
   const p = parseOnce(text, pack);
-  if (p.ended || p.intent) return p;
+  if (p.ended || p.intent || p.notYes) return p;
   const norm = normalize(text, pack);
   for (const tail of PHANTOM_TAILS) {
     if (!norm.endsWith(` ${tail}`)) continue;
     const head = stripSuffix(text, tail, pack);
     const q = parseOnce(head, pack);
     // Yes is held to its exact forms by parse().
-    if (q.ended || q.intent) return q;
+    if (q.ended || q.intent || q.notYes) return q;
   }
   return p;
 }
