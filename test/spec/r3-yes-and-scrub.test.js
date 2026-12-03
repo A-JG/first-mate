@@ -255,7 +255,6 @@ describe('PO Rulings R16 & R17 — Strict Yes Grammar & Sound-Alike / Homoglyph 
       'Aye aye, over.',
       "Aye, aye, Cap'n.",
       'eye eye',
-      'i i',
       'ay ay',
       'Aye aye. Thank you.',
       'Aye aye, captain. Thank you.',
@@ -267,6 +266,50 @@ describe('PO Rulings R16 & R17 — Strict Yes Grammar & Sound-Alike / Homoglyph 
         'yes',
         `Expected valid yes "${valid}" to parse as yes, got: ${JSON.stringify(parsed)}`,
       );
+    }
+
+    // 4. CPO ruling 3 (Juniper, 2026-12-03): "i i" (and "I... I...") is no longer
+    // an approval; the operator is asked again.
+    for (const rejected of ['i i', 'I... I...']) {
+      const parsed = parse(rejected, pack);
+      assert.notEqual(
+        parsed.intent,
+        'yes',
+        `CPO-3: expected "${rejected}" NOT to parse as yes, got: ${JSON.stringify(parsed)}`,
+      );
+
+      // Pending read-back: not dispatched, operator is asked again
+      {
+        const h = makeRadioHarness({ pack });
+        await h.radio.hear('In galley api run unit tests, fire the cannons.');
+        const before = h.spoken.length;
+        await h.radio.hear(rejected);
+        assert.equal(h.sent.length, 0, `CPO-3: "${rejected}" MUST NOT dispatch a pending read-back`);
+        const after = h.spoken.slice(before).join(' ');
+        assert.match(
+          after,
+          /Aye aye,\s*or walk the plank\?/i,
+          `CPO-3: expected operator to be asked again after "${rejected}" on read-back, got new speech: "${after}"`,
+        );
+      }
+
+      // Waiting approval: not approved, operator is asked again
+      {
+        const h = makeRadioHarness({ pack });
+        const rec = await h.pushApproval({
+          input: { command: 'rm -rf ~', description: 'Clean home' },
+        });
+        await h.radio.hear('parley');
+        const before = h.spoken.length;
+        await h.radio.hear(rejected);
+        assert.equal(rec.approved, false, `CPO-3: "${rejected}" MUST NOT approve rm -rf ~`);
+        const after = h.spoken.slice(before).join(' ');
+        assert.match(
+          after,
+          /Aye aye,\s*or walk the plank\?/i,
+          `CPO-3: expected operator to be asked again after "${rejected}" on waiting approval, got new speech: "${after}"`,
+        );
+      }
     }
   });
 
