@@ -260,3 +260,40 @@ test('H4 r4 finding 7: "I" said any number of times over an approval is asked ag
   // One "I" is a word, not a near yes.
   assert.notEqual(parse('I', pack).notYes, true);
 });
+
+// ---- Finding 9: behaviours that had no test ----
+
+test('H4 r4 finding 9: a notYes phrase of several words counts said again and again', () => {
+  const p = { ...pack, notYes: ['eye bye'] };
+  assert.equal(parse('eye bye', p).notYes, true);
+  assert.equal(parse('Eye bye, eye bye.', p).notYes, true);
+  assert.notEqual(parse('eye bye eye', p).notYes, true);
+});
+
+test('H4 r4 finding 9: a scrub that leaves one backtick drops it, so no mark is left open', () => {
+  for (const t of ['Done `foo aye` aye now.', 'Done `foo aye` aye now `x`.']) {
+    const out = scrub(t, pack);
+    assert.equal((out.match(/`/g) ?? []).length % 2, 0, `${t} -> ${out}`);
+    assert.equal(out.replace(/`/g, ''), out.includes('`') ? out.replace(/`/g, '') : out);
+  }
+  assert.equal(scrub('Done `foo aye` aye now.', pack), 'Done foo now.');
+});
+
+test('H4 r4 finding 9: "I, I." with nothing on the air says how to hear what waits, or that nothing does', async () => {
+  const n = net();
+  n.report('Fixed the login timeout.');
+  await n.hear('I, I.');
+  assert.match(n.last(), /^Say parley to hear/);
+  const m = net();
+  await m.hear('I, I.');
+  assert.doesNotMatch(m.last(), /^Say parley/);
+});
+
+test('H4 r4 finding 9: a claim left out turns on "more grog" even when the command wording fits', () => {
+  const command = `/opt/${'a'.repeat(80)}; /opt/${'b'.repeat(80)}`;
+  const description = `${'Lists the files and then prints where it is and what time it is, '.repeat(3)}done.`;
+  const r = describeRequest('Bash', { command, description });
+  assert.ok(!r.summary.includes('The agent says'), r.summary);
+  assert.match(r.summary, /^run `\/opt\/a+…a+`, then `\/opt\/b+…b+`\.$/);
+  assert.equal(r.more, true, r.summary);
+});
