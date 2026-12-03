@@ -206,8 +206,8 @@ function parseOnce(text, pack) {
 }
 
 // The only forms of yes: the pack's yes ("aye aye"), with at most one
-// courtesy word ("aye aye, captain") or as a listed mishearing ("I, I.",
-// "Eye eye"), optionally followed, after a full stop, by exactly "thank you"
+// courtesy word ("aye aye, captain") or as a listed mishearing ("eye eye",
+// "ay ay"; never "i i" or "I, I, I.", which are `notYes`), optionally followed, after a full stop, by exactly "thank you"
 // (Whisper adds it on breath noise). Nothing else is a yes: no end phrase or
 // near miss of one ("aye aye, fire the cannons"), no other trailing words
 // ("you", "bye", "thanks for watching"), no repeats ("aye aye aye aye").
@@ -291,15 +291,28 @@ export function fold(s, { ticks = true } = {}) {
 // shape: the part of a radio phrase inside backticks is replaced by the words
 // "radio word", and the part outside them is removed.
 // Taking a phrase out can join the words around it into another ("aye belay
-// aye"), so it is done again until nothing more comes out.
+// aye"), so it is done again until nothing more comes out. Text still changing
+// after SCRUB_PASSES passes is built to defeat this: none of it is said, and
+// `opts.fallback` (default SCRUB_FALLBACK) is returned in its place.
+export const SCRUB_PASSES = 32;
+export const SCRUB_FALLBACK = "words I won't read out";
+const scrubbed = new WeakMap();
 export function scrub(text, pack, opts = {}) {
+  const fallback = 'fallback' in opts ? opts.fallback : SCRUB_FALLBACK;
+  let seen = scrubbed.get(pack);
+  if (!seen) scrubbed.set(pack, (seen = new Map()));
+  const key = `${opts.keepTicks ? 1 : 0}\u0000${fallback}\u0000${text}`;
+  if (seen.has(key)) return seen.get(key);
   let s = String(text ?? '');
-  for (let pass = 0; pass < 32; pass++) {
+  let out = fallback;
+  for (let pass = 0; pass < SCRUB_PASSES; pass++) {
     const next = scrubOnce(s, pack, opts);
-    if (next === s) return s;
+    if (next === s) { out = s; break; }
     s = next;
   }
-  return s;
+  if (seen.size >= 256) seen.delete(seen.keys().next().value);
+  seen.set(key, out);
+  return out;
 }
 
 function scrubOnce(text, pack, { keepTicks = false } = {}) {
@@ -313,7 +326,9 @@ function scrubOnce(text, pack, { keepTicks = false } = {}) {
   const sound = (n) => n.split(' ').map((w) => alike[w] ?? w).join(' ');
   const hit = (n) => n && (phrases.has(n) || units(n).some((u) => phrases.has(u)));
   const cut = [];
-  const words = [...f.matchAll(/[A-Za-z0-9'’]+/g)].map((m) => ({ at: m.index, end: m.index + m[0].length }));
+  // A word has a letter or digit in it: a lone apostrophe is not a word, so
+  // it cannot spread a phrase ("aye ' ' ' aye") past the window.
+  const words = [...f.matchAll(/[A-Za-z0-9'’]*[A-Za-z0-9][A-Za-z0-9'’]*/g)].map((m) => ({ at: m.index, end: m.index + m[0].length }));
   for (let i = 0; i < words.length; i++) {
     for (let j = Math.min(words.length, i + longest) - 1; j >= i; j--) {
       const n = normalize(f.slice(words[i].at, words[j].end), pack);

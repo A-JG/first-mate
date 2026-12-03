@@ -970,8 +970,16 @@ export class Radio {
   // approval the parts in backticks (program names, the full command) keep
   // their shape and a radio phrase in them is said as "radio word"; the
   // agent's claim around them loses those words outright.
+  // Text built so taking the words out keeps forming new ones (scrub() runs
+  // out of passes) is not said: an approval is said without the agent's claim,
+  // or failing that as a command it can't read; anything else, a fixed line.
   #agentText(rich, item) {
-    return scrub(rich, this.pack, { keepTicks: item?.kind === 'approval' });
+    const approval = item?.kind === 'approval';
+    const said = scrub(rich, this.pack, { keepTicks: approval, fallback: null });
+    if (said !== null) return said;
+    if (!approval) return this.#t('unsayable');
+    const bare = scrub(rich.split(' The agent says: ')[0], this.pack, { keepTicks: true, fallback: null });
+    return bare ?? this.#t('unsayableApproval');
   }
 
   #spoken(thread) {
