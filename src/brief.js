@@ -83,7 +83,7 @@ const WRAPPERS = {
   env: { opts: 'uC', code: 'S' }, xargs: { opts: 'IndPLsaEd' }, parallel: { opts: 'jSa' }, nohup: {}, nice: { opts: 'n' },
   ionice: { opts: 'cnp' }, timeout: { opts: 'sk', positional: 1 }, exec: { opts: 'a' }, command: {}, builtin: {}, time: { opts: 'fo' },
   watch: { opts: 'nd' }, stdbuf: { opts: 'ioe' }, setsid: {}, chroot: { positional: 1 }, flock: { opts: 'wE', code: 'c', positional: 1 },
-  unbuffer: {}, script: { opts: 'EIOTB', code: 'c' }, strace: { opts: 'oepsSuIEbX' }, busybox: {},
+  unbuffer: {}, chrt: { opts: 'TPD', positional: 1 }, taskset: { positional: 1 }, script: { opts: 'EIOTB', code: 'c' }, strace: { opts: 'oepsSuIEbX' }, busybox: {},
 };
 const AS_ROOT = new Set(['sudo', 'doas', 'su', 'runuser']);
 // Shell grammar: the word after one of these is a program.
@@ -267,7 +267,8 @@ function substitutions(src) {
 }
 
 const shorten = (p, n = 60) => (p.length > n ? `${p.slice(0, n / 2 - 1)}…${p.slice(-(n / 2 - 1))}` : p);
-const said = (p) => `\`${shorten(String(p)).replace(/`/g, "'")}\``;
+const saidIn = (n) => (p) => `\`${shorten(String(p), n).replace(/`/g, "'")}\``;
+const said = saidIn(60);
 const list = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 const ordinal = (n) => (n === 1 ? 'one more' : `${n} more`);
 
@@ -299,6 +300,10 @@ function analyze(command, depth = 0) {
   const { steps, marks, writes, docs } = readShell(command);
   const reasons = new Set(marks);
   const programs = []; // a name, or null for one that cannot be named
+  // Per program: 'wrapper' (sudo, env, timeout, xargs...: not counted as a
+  // program), 'wrapped' (what a wrapper runs: always named) or 'plain'.
+  const roles = [];
+  const add = (name, role) => { programs.push(name); roles.push(role); };
   const risks = [];
   const texts = [];
   const writeTo = [...writes];
@@ -308,17 +313,19 @@ function analyze(command, depth = 0) {
     const r = step.raws;
     let i = 0;
     if (!w.length) { if (step.writes.length) reasons.add('bare'); continue; }
+    const from = programs.length;
+    const wrappedRole = () => (roles.length > from && roles.at(-1) === 'wrapper' ? 'wrapped' : 'plain');
     while (i < w.length) {
       const name = w[i];
       if (ASSIGN.test(name) && !/^\W/.test(r[i])) { reasons.add('environment'); i++; continue; }
       if (CONTROL_STEP.has(name) && !/^['"]/.test(r[i])) { reasons.add('control'); i = w.length; break; }
       if (CONTROL.has(name) && !/^['"]/.test(r[i])) { reasons.add('control'); i++; continue; }
-      if (OPAQUE.test(r[i]) && name !== '[') { reasons.add('opaque'); programs.push(null); i = w.length; break; }
+      if (OPAQUE.test(r[i]) && name !== '[') { reasons.add('opaque'); add(null, wrappedRole()); i = w.length; break; }
       const base = basename(name);
       if (WRAPPERS[base]) {
         reasons.add('wrapper');
         if (AS_ROOT.has(base)) risks.push('runs as root');
-        programs.push(base);
+        add(base, 'wrapper');
         const { at, code } = wrapped(base, w, i + 1);
         if (code) reasons.add('inline');
         i = at;
@@ -326,7 +333,11 @@ function analyze(command, depth = 0) {
       }
       break;
     }
-    if (i >= w.length) continue;
+    if (i >= w.length) {
+      // A wrapper that runs nothing ("sudo -v", "env") is the program itself.
+      if (roles.length > from && roles.at(-1) === 'wrapper') roles[roles.length - 1] = 'plain';
+      continue;
+    }
     const name = w[i];
     const base = basename(name);
     const args = w.slice(i + 1);
@@ -337,10 +348,10 @@ function analyze(command, depth = 0) {
       if (step.input || step.code) reasons.add('inline');
     }
     if (step.code) reasons.add('inline'); // a here-document is code nobody sees in the headline
-    programs.push(name.includes('/') ? name : base + (SUBCOMMAND.test(base) && args[0] && !args[0].startsWith('-') ? ` ${args[0]}` : ''));
+    add(name.includes('/') ? name : base + (SUBCOMMAND.test(base) && args[0] && !args[0].startsWith('-') ? ` ${args[0]}` : ''), wrappedRole());
     if (base === 'find') {
       const at = args.findIndex((x) => /^-(exec|execdir|ok|okdir)$/.test(x));
-      if (at >= 0 && args[at + 1]) { reasons.add('wrapper'); programs.push(basename(args[at + 1])); texts.push(args.slice(at + 1).join(' ')); }
+      if (at >= 0 && args[at + 1]) { reasons.add('wrapper'); add(basename(args[at + 1]), 'wrapped'); texts.push(args.slice(at + 1).join(' ')); }
       if (args.includes('-delete')) risks.push('deletes files');
     }
     const plain = args.filter((x) => !x.startsWith('-'));
@@ -360,6 +371,7 @@ function analyze(command, depth = 0) {
     for (const body of substitutions(String(command ?? ''))) {
       const inner = analyze(body, depth + 1);
       programs.push(...inner.programs);
+      roles.push(...inner.roles);
       risks.push(...inner.risks);
       for (const x of inner.reasons) if (x !== 'bare') reasons.add(x);
       texts.push(...inner.texts);
@@ -384,7 +396,7 @@ function analyze(command, depth = 0) {
   if (/\b(kubectl|oc)\b[^\n]*\s(delete|drain)\b|\bhelm\b[^\n]*\s(delete|uninstall)\b|\b(terraform|tofu)\b[^\n]*\s(destroy|-destroy)\b/.test(text)) risks.push('deletes cluster or cloud resources');
   if (reasons.has('environment') && !reasons.has('wrapper')) risks.push('changes its environment first');
   if (['inline', 'eval', 'substitution', 'heredoc', 'herestring'].some((x) => reasons.has(x))) risks.unshift('runs code hidden inside it');
-  return { programs, risks: [...new Set(risks)], reasons, texts, writes: [...new Set(writeTo)] };
+  return { programs, roles, risks: [...new Set(risks)], reasons, texts, writes: [...new Set(writeTo)] };
 }
 
 const COMPOUND = ['substitution', 'redirect', 'unbalanced', 'control', 'wrapper', 'eval', 'inline', 'environment', 'opaque', 'heredoc', 'herestring', 'bare'];
@@ -408,7 +420,17 @@ function render(a, { count = false, brief = false } = {}) {
     if (total <= 3) return `run ${a.programs.map(said).join(', then ')}${which}.`;
     return `run ${total} programs: ${a.programs.map(said).join(', ')}${which}.`;
   }
-  const names = count || named.length > 3 ? (total ? ` of ${total === 1 ? 'one program' : `${total} programs`}` : '') : (named.length ? ` using ${list(named.map(said))}` : '');
+  // R9b: wrappers (sudo, env, timeout, xargs...) are named in order but not
+  // counted, and the program a wrapper runs is named even when the rest are counted.
+  const run = a.programs.filter((_, k) => a.roles[k] !== 'wrapper');
+  const counted = run.length;
+  const ran = [...new Set(run.filter(Boolean))];
+  const inner = [...new Set(a.programs.filter((x, k) => x && a.roles[k] === 'wrapped'))];
+  const say = brief ? saidIn(30) : said;
+  const among = !inner.length ? '' : `, among them ${inner.length > 3 ? `${inner.slice(0, 3).map(say).join(', ')} and others` : list(inner.map(say))}`;
+  const names = count || ran.length > 3
+    ? (counted === 1 && ran.length ? ` using ${said(ran[0])}` : counted ? ` of ${counted === 1 ? 'one program' : `${counted} programs`}${among}` : '')
+    : (named.length ? ` using ${list(named.map(said))}` : '');
   if (a.reasons.has('opaque')) return `run a command whose program I can't name${names.replace(/^ using/, ', along with').replace(/^ of/, ', one of')}${which}.`;
   if (!total) return `run a compound command with no program${which}.`;
   return `run a compound command${names}${which}.`;
@@ -423,8 +445,13 @@ function render(a, { count = false, brief = false } = {}) {
 export function describeShell(command) {
   const a = analyze(command);
   const compound = COMPOUND.some((r) => a.reasons.has(r));
-  const more = compound || a.programs.length > 4 || /…/.test(render(a));
-  return { summary: render(a), more, forms: [render(a, { count: true }), render(a, { count: true, brief: true })] };
+  const forms = [render(a, { count: true }), render(a, { count: true, brief: true })];
+  const full = render(a);
+  const more = compound || a.programs.length > 4 || /…/.test(full);
+  // The fullest wording that fits the headline on its own.
+  let summary = [full, ...forms].find((x) => x.length <= HEADLINE_MAX) ?? forms.at(-1);
+  if (summary.length > HEADLINE_MAX) summary = `${summary.slice(0, HEADLINE_MAX - 1).replace(/\s+\S*$/, '')}…`;
+  return { summary, more: more || summary !== full, forms };
 }
 
 // The agent's own account of a request, which a prompt injection can write:

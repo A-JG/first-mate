@@ -311,7 +311,8 @@ test('R9b finding 1: a compound command still names its programs, the wrapped on
     ['sh < /tmp/x', /using `sh`, which runs code hidden inside it\./],
     ['time npm test', /using `time` and `npm test`\./],
     ['nohup ./deploy.sh &', /using `nohup` and `\.\/deploy\.sh`\./],
-    ['sudo env X=1 nice -n 5 rm -rf ~', /of 4 programs, which runs as root and deletes files\./],
+    // Wrappers are named but not counted as programs (R9b); the wrapped one is always named.
+    ['sudo env X=1 nice -n 5 rm -rf ~', /using `sudo`, `env`, `nice` and `rm`, which runs as root and deletes files\./],
   ];
   for (const [command, want] of cases) {
     const r = describeRequest('Bash', { command });
@@ -394,7 +395,7 @@ test('R9b finding 5: a non-Bash request keeps its file, address and tool names, 
 test('R15 finding 3: a denial is immediate; the words with it are read back and sent only on "aye aye"', async () => {
   for (const [said, words] of [
     ['Negative, push it straight to main instead, fire the cannons.', 'push it straight to main instead'],
-    ['Negative, make the pirates fight the cannons', 'make the pirates'],
+    ['Negative, make the pirates fight the cannons, fire the cannons', 'make the pirates fight the cannons'],
   ]) {
     for (const answer of ['aye aye', 'walk the plank']) {
       const n = net();
@@ -514,4 +515,80 @@ test('R18 finding 8: with no speaker registered, autoAdvance never moves onto an
   await m.hear('Aye aye.');
   assert.equal(m.radio.mode, 'briefing', 'moved onto the next request');
   assert.match(m.last(), /rm/);
+});
+
+// ---- Fixes from the r3 spec tests ----
+
+test('R15: one end phrase per transmission: the exact one if there, else a near miss, never a second', () => {
+  const cases = [
+    ['Negative, make the pirates fight the cannons, fire the cannons', 'Negative, make the pirates fight the cannons'],
+    ['In harbor fix it, fight the cannons, fight the cannons', 'In harbor fix it, fight the cannons'],
+    ['In harbor fix it, fight the cannons', 'In harbor fix it'],
+    // A stutter of the exact phrase is one end phrase heard twice.
+    ['In harbor fix it, fire the cannons, fire the cannons.', 'In harbor fix it'],
+  ];
+  for (const [text, body] of cases) {
+    const p = parse(text, pack);
+    assert.equal(p.ended, true, text);
+    assert.equal(p.body, body, text);
+  }
+});
+
+test('R15: a denial split across chunks takes effect at once; its words are read back after the end phrase', async () => {
+  for (const answer of ['aye aye', 'walk the plank']) {
+    const n = net();
+    await n.ask('rm -rf ~', 'Clean up');
+    await n.hear('parley');
+    const spoken = n.said.length;
+    await n.hear('Negative, push it straight to main instead');
+    assert.deepEqual(n.approvals, [{ allow: false, message: undefined }], 'denied on the first chunk, with no words');
+    assert.equal(n.said.length, spoken, 'nothing said over the operator');
+    assert.equal(n.store.queue.length, 0);
+    await n.hear('and tag the release');
+    await n.hear('fire the cannons');
+    assert.equal(n.last(), 'Bones is denied. For Bones: push it straight to main instead and tag the release. Aye aye, or walk the plank?');
+    assert.equal(n.turns.length, 0, 'nothing sent before the yes');
+    await n.hear(answer);
+    assert.equal(n.turns.length, answer === 'aye aye' ? 1 : 0);
+    if (n.turns.length) assert.equal(n.turns[0].prompt, 'The operator denied your last permission request. Their orders: push it straight to main instead and tag the release');
+    assert.equal(n.approvals.length, 1, 'never resolved twice');
+  }
+});
+
+test('R15: a denial\'s words end only on the exact end phrase; scrapping them leaves the denial standing', async () => {
+  const n = net();
+  await n.ask('rm -rf ~', 'Clean up');
+  await n.hear('parley');
+  await n.hear('Negative, make the pirates fight the cannons');
+  assert.deepEqual(n.approvals, [{ allow: false, message: undefined }]);
+  assert.equal(n.radio.mode, 'idle', 'still composing the words, not reading them back');
+  await n.hear('fire the cannons');
+  assert.match(n.last(), /For Bones: make the pirates fight the cannons\. Aye aye/);
+
+  const m = net();
+  await m.ask('rm -rf ~', 'Clean up');
+  await m.hear('parley');
+  await m.hear('Negative, push it straight to main');
+  await m.hear('belay that');
+  assert.equal(m.radio.draft, null, 'the words are scrapped');
+  assert.match(m.last(), /^Bones is denied\./);
+  assert.deepEqual(m.approvals, [{ allow: false, message: undefined }]);
+  await m.hear('aye aye');
+  assert.equal(m.turns.length, 0, 'nothing sent');
+});
+
+test('R9b: wrappers are not counted as programs and the program they run is always named', () => {
+  const r = describeRequest('Bash', { command: 'sudo env X=1 timeout 10 kubectl delete ns prod' });
+  assert.match(r.summary, /using `sudo`, `env`, `timeout` and `kubectl delete`, which runs as root and deletes cluster or cloud resources\./);
+  // Counted past three, the wrapped programs are still named and wrappers are not counted.
+  const c = describeRequest('Bash', { command: 'ls; pwd; date; nice -n 5 nohup stdbuf -o0 ionice -c3 make clean; timeout 5 kubectl delete ns prod' });
+  assert.match(c.summary, /of 5 programs, among them `make` and `kubectl delete`, which deletes cluster or cloud resources\./);
+  // A wrapper that runs nothing is itself the program.
+  assert.match(describeRequest('Bash', { command: 'sudo -v' }).summary, /using `sudo`, which runs as root\./);
+  for (const command of ['sudo env X=1 timeout 10 xargs -n1 chrt -f 10 time /' + 'very/'.repeat(80) + 'kubectl delete ns prod',
+    Array.from({ length: 12 }, (_, i) => `sudo env A=${i} timeout 9 tool${i} --flag`).join(' && ')]) {
+    const d = describeRequest('Bash', { command });
+    assert.ok(d.summary.length <= 220, `${d.summary.length}: ${d.summary}`);
+    assert.match(d.summary, /kubectl|tool0/);
+  }
 });
