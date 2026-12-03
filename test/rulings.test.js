@@ -695,3 +695,15 @@ test('R15 round-3 finding 9: a later chunk of a split denial ending in a near mi
   await n.hear('fire the cannons');
   assert.equal(n.last(), 'Bones is denied. For Bones: use yarn and make the pirates fight the cannons. Aye aye, or walk the plank?');
 });
+
+// ---- CPO rulings (Juniper, 2026-12-03 10:54) ----
+
+test('CPO 2026-12-03 ruling 1: an unreadable line is "a command I can\'t read in full", never "can\'t name"', () => {
+  // Unclosed quotes, backticks or $( ; also when the program word could not be named either.
+  for (const command of ["echo 'abc", 'echo "abc', "echo $'abc", 'echo `ls', 'echo $(ls', "$CMD 'x", '\\rm "abc', '{rm,-rf,~} `x']) {
+    const r = describeRequest('Bash', { command });
+    assert.match(r.summary, /^run a command I can't read in full[,.]/, command);
+    assert.doesNotMatch(r.summary, /can't name/, command);
+    assert.equal(r.more, true, command);
+  }
+});
