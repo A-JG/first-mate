@@ -707,3 +707,27 @@ test('CPO 2026-12-03 ruling 1: an unreadable line is "a command I can\'t read in
     assert.equal(r.more, true, command);
   }
 });
+
+test('CPO 2026-12-03 ruling 2: an unreadable line says every risk it finds, up to three, then "and more"', () => {
+  const unread = (command) => describeRequest('Bash', { command }).summary;
+  // The open quote hides a step: every risk check still reads it.
+  assert.equal(unread("echo 'hi; mv ~/.ssh /tmp/x"), "run a command I can't read in full, which moves `~/.ssh`.");
+  assert.equal(unread("echo $'\\'; mv ~/.ssh /tmp/x"), "run a command I can't read in full, which moves `~/.ssh`.");
+  assert.equal(unread('echo "hi; rm -rf ~'), "run a command I can't read in full, which deletes files.");
+  assert.match(unread('echo "x; truncate -s0 /etc/passwd'), /which empties `\/etc\/passwd`/);
+  assert.match(unread("echo 'x; sudo ls"), /which runs as root/);
+  assert.match(unread("echo 'x; mkfs.ext4 /dev/sda"), /which formats a disk/);
+  assert.match(unread('echo "x; cat k >> ~/.ssh/authorized_keys'), /writes to your SSH folder at `~\/\.ssh\/authorized_keys`/);
+  assert.match(unread("echo 'x; kubectl delete ns prod"), /deletes cluster or cloud resources/);
+  // Up to three, then "and more"; three or fewer are listed as usual.
+  const five = unread('echo "x; sudo rm -rf / ; git push -f; chmod 777 ~; mkfs /dev/sda');
+  assert.match(five, /^run a command I can't read in full, which [^,]+, [^,]+, [^,]+ and more\.$/, five);
+  assert.equal((five.match(/, which (.*) and more\./)[1].split(/, | and /)).length, 3, five);
+  const three = unread('echo "x; rm a; chmod 600 b; git push -f');
+  assert.equal(three, "run a command I can't read in full, which deletes files, changes file permissions and force-pushes.");
+  // Nothing risky: no risk words are made up.
+  assert.equal(unread("echo 'unclosed"), "run a command I can't read in full.");
+  for (const s of [five, three]) assert.ok(`${s} Say more grog for all of it.`.length <= 220, s);
+  // A balanced line is read as before.
+  assert.match(unread('echo "don\'t"; mv ~/.ssh /tmp/x'), /^run `echo`, then `mv`, which moves `~\/\.ssh`\.$/);
+});
