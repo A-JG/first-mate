@@ -1,5 +1,5 @@
 {
-  "_about": "Pirate pack. You are the captain, each agent thread is one of the crew, and the dispatcher is your first mate. The first phrase in each list is the one the dispatcher itself says when it prompts you; the rest are aliases. Phrases are matched after lowercasing and stripping punctuation (so write crows nest, not crow's nest). Only a terminator ends a transmission. A command only counts when it is the whole utterance; a trailing courtesy word is allowed: 'aye aye, captain'.",
+  "_about": "Pirate pack. You are the captain, each agent thread is one of the crew, and the dispatcher is your first mate. The first phrase in each list is the one the dispatcher itself says when it prompts you; the rest are aliases. Phrases are matched after lowercasing and stripping punctuation (so write crows nest, not crow's nest). Only a terminator ends a transmission. A command only counts when it is the whole utterance; a trailing courtesy word is allowed: 'aye aye, captain'. notYes lists sounds close to yes that are not one ('i i'): said on their own they are asked again, never a yes, an order or the start of dictation.",
   "terminators": ["fire the cannons", "over and out"],
   "courtesy": ["over", "matey", "captain"],
   "commands": {
@@ -31,6 +31,7 @@
     "avasst": "avast",
     "avaast": "avast"
   },
+  "notYes": ["i i"],
   "mishearings": {
     "eye eye": "aye aye",
     "ay ay": "aye aye",

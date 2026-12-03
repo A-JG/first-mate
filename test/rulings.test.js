@@ -737,17 +737,34 @@ test('CPO 2026-12-03 ruling 3: "i i" is not a mishearing of "aye aye"; approval 
   for (const u of ['i i', 'I, I.', 'I I', 'I. I.', 'I, I. Thank you.', 'I, I, captain.']) {
     assert.equal(exactYes(u, pack), false, u);
     assert.notEqual(parse(u, pack).intent, 'yes', u);
+    // A waiting approval: asked again (a new line is spoken), no dictation
+    // opens, and the canonical yes that follows still approves.
     const n = net();
     await n.ask('ls', 'List files');
     await n.hear('parley');
+    const before = n.said.length;
     await n.hear(u);
     assert.deepEqual(n.approvals, [], `not approved on "${u}"`);
+    assert.equal(n.said.length, before + 1, `a new line is spoken on "${u}"`);
     assert.match(n.last(), /Aye aye, or walk the plank\?$/, `asked again on "${u}"`);
+    assert.equal(n.radio.draft, null, `no dictation opened on "${u}"`);
+    await n.hear('Aye aye.');
+    assert.deepEqual(n.approvals.map((a) => a.allow), [true], `"Aye aye." approves after "${u}"`);
+    // A read-back: asked again, then the canonical yes dispatches it.
     const m = net();
     await m.hear('In harbor add a footer, fire the cannons.');
+    const said = m.said.length;
     await m.hear(u);
     assert.equal(m.turns.length, 0, `nothing dispatched on "${u}"`);
+    assert.equal(m.said.length, said + 1, `a new line is spoken on the read-back after "${u}"`);
+    assert.match(m.last(), /Aye aye, or walk the plank\?$/, `read-back asked again on "${u}"`);
+    await m.hear('Aye aye.');
+    assert.equal(m.turns.length, 1, `"Aye aye." dispatches after "${u}"`);
   }
+  // Said while nothing waits, it is not dictation either.
+  const idle = net();
+  await idle.hear('I, I.');
+  assert.equal(idle.radio.draft, null);
   // The other listed mishearings still count.
   for (const u of ['Eye eye.', 'Ay ay.']) assert.equal(exactYes(u, pack), true, u);
 });
