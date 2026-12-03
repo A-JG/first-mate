@@ -238,15 +238,29 @@ describe('PR #1 — Prowords, Ship Articles, PO Ruling & Noise Handling (H5 Blin
     });
   });
 
-  it('[ART-01][adversarial] near-miss "fight the cannons" stays in draft on PR #1 (tracked known limit before PR #2)', () => {
+  it('[ART-01][adversarial] near-miss "fight the cannons" ends the order (FEAT-08), while an ORDER_WORDS near-miss ("for the cannons") stays in draft', () => {
     assertOraclePass(sandbox, {
       id: 'h5-pr1-near-miss-fight',
       category: 'end-phrase',
       noise: ['mishearing'],
       context: {},
       utterances: ['In beacon docs update the changelog, fight the cannons.'],
-      expected: { action: 'draft', ended: false },
+      expected: {
+        action: 'readback',
+        ended: true,
+        route: { project: 'beacon-docs', role: 'write' },
+        crew: 'Quill',
+      },
       failure_modes: ['missed_end_phrase'],
+    });
+    assertOraclePass(sandbox, {
+      id: 'h5-pr1-near-miss-order-word',
+      category: 'end-phrase',
+      noise: [],
+      context: {},
+      utterances: ['In beacon docs add audio notes for the cannons.'],
+      expected: { action: 'draft', ended: false },
+      failure_modes: ['false_end_phrase'],
     });
   });
 
