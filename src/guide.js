@@ -2,7 +2,7 @@
 // Built from the pack so it is always in step with the words in use.
 const MEANING = {
   end: 'Ends your transmission and sends it. Nothing is sent until you say this.',
-  yes: 'Yes. Confirms a read-back, approves a request, or acknowledges a report.',
+  yes: 'Yes, said on its own. Confirms a read-back, approves a request, or acknowledges a report.',
   no: 'No. Cancels a read-back, denies a request, or scraps what you are dictating. Add a reason to redirect the agent.',
   next: 'Plays the next waiting item. Also carries on after a hold.',
   more: 'One more detail from the report on the air.',
@@ -12,7 +12,7 @@ const MEANING = {
   sitrep: 'Who is working and what is waiting for you.',
   standby: 'Holds all announcements until you ask for the next item.',
   radiocheck: 'Connection test.',
-  interrupt: 'Stops the dispatcher mid-sentence; it remembers where. Then say anything: a clarification goes to that agent, a new idea becomes a new thread, and the report picks up afterwards. Works in one breath too.',
+  interrupt: 'Stops the dispatcher mid-sentence; it remembers where. Then say anything: a clarification is read back and goes to that agent on yes, a new idea becomes a new thread, and the report picks up afterwards. Over its voice say it on its own: nothing said with it runs. When it is silent it also works in one breath.',
   resume: 'Carries on the interrupted report from the sentence where you stopped it.',
   newProject: 'Starts a brand-new project. Name it in the same breath, then give the first instruction.',
   newThread: 'Starts a fresh thread in the project you name, even if a related one is open.',
