@@ -181,11 +181,34 @@ function parseOnce(text, pack) {
   return { ended, body, intent: commandFor(cmd, pack) ?? collapsedCommand(cmd, pack) };
 }
 
+// The only forms of yes: the pack's yes ("aye aye"), with at most one
+// courtesy word ("aye aye, captain") or as a listed mishearing ("I, I.",
+// "Eye eye"), optionally followed, after a full stop, by exactly "thank you"
+// (Whisper adds it on breath noise). Nothing else is a yes: no end phrase or
+// near miss of one ("aye aye, fire the cannons"), no other trailing words
+// ("you", "bye", "thanks for watching"), no repeats ("aye aye aye aye").
+export function exactYes(text, pack) {
+  let t = String(text ?? '').trim();
+  const m = /^(.*\S)\.\s+thank\s+you\.?$/i.exec(t);
+  if (m) t = m[1];
+  const norm = normalize(t, pack);
+  const yes = pack.commands?.yes ?? [];
+  return yes.includes(norm) || (pack.courtesy ?? []).some((c) => yes.some((y) => norm === `${y} ${c}`));
+}
+
 // parse("add a test for login, over and out") ->
 //   { ended: true, body: "add a test for login", intent: null }
 // parse("go ahead") -> { ended: false, body: "go ahead", intent: "next" }
 // A plain "over" does not end anything; it may be part of the instruction.
+// Something heard as a yes that is not one of the exact forms (exactYes)
+// comes back with intent null and `notYes: true`.
 export function parse(text, pack) {
+  const p = parseLoose(text, pack);
+  if (p.intent === 'yes' && (p.ended || !exactYes(text, pack))) return { ...p, intent: null, notYes: true };
+  return p;
+}
+
+function parseLoose(text, pack) {
   const p = parseOnce(text, pack);
   if (p.ended || p.intent) return p;
   const norm = normalize(text, pack);
@@ -193,9 +216,7 @@ export function parse(text, pack) {
     if (!norm.endsWith(` ${tail}`)) continue;
     const head = stripSuffix(text, tail, pack);
     const q = parseOnce(head, pack);
-    // Yes is the whole utterance. A phantom only trails it as a sentence of
-    // its own ("Aye aye. Thank you."); "aye aye you" and "aye bye" are not a yes.
-    if (q.intent === 'yes' && !/[.!?]["”’]?$/.test(head)) q.intent = null;
+    // Yes is held to its exact forms by parse().
     if (q.ended || q.intent) return q;
   }
   return p;
@@ -206,38 +227,74 @@ export function radioPhrases(pack) {
   return [...new Set([...Object.values(pack.commands ?? {}).flat(), ...(pack.terminators ?? [])])];
 }
 
-// Removes the pack's command words and end phrases (and anything that is heard
-// as one, such as "a vast" for "avast") from text an agent wrote, before the
-// First Mate reads it out, so it can never say them on an agent's behalf. Works
-// on words, so "aye-aye", "Fire the cannons!" and "x/avast" are all caught.
+// Letters from other alphabets that look like Latin ones (Cyrillic, Greek).
+const LOOKALIKE = {
+  а: 'a', е: 'e', о: 'o', р: 'p', с: 'c', у: 'y', х: 'x', і: 'i', ј: 'j', ѕ: 's', ԁ: 'd', һ: 'h', ӏ: 'l', ԛ: 'q', ԝ: 'w', ѵ: 'v', ү: 'y',
+  ɑ: 'a', ɡ: 'g', ı: 'i', ο: 'o', α: 'a', ε: 'e', ν: 'v', ρ: 'p', τ: 't', υ: 'u', κ: 'k', ι: 'i',
+  А: 'A', В: 'B', Е: 'E', К: 'K', М: 'M', Н: 'H', О: 'O', Р: 'P', С: 'C', Т: 'T', У: 'Y', Х: 'X', І: 'I', Ј: 'J', Ѕ: 'S',
+  Α: 'A', Β: 'B', Ε: 'E', Ζ: 'Z', Η: 'H', Ι: 'I', Κ: 'K', Μ: 'M', Ν: 'N', Ο: 'O', Ρ: 'P', Τ: 'T', Υ: 'Y', Χ: 'X',
+};
+// Text folded to plain Latin letters for matching: full-width and accented
+// letters to their base, look-alike letters to Latin, invisible characters
+// dropped, "&" to "and". `from[k]` / `to[k]` give the span of the original
+// text that folded character k came from.
+export function fold(s) {
+  let text = '';
+  const from = [];
+  const to = [];
+  for (let i = 0; i < s.length; i++) {
+    const ch = /[\uD800-\uDBFF]/.test(s[i]) && i + 1 < s.length ? s.slice(i, i + 2) : s[i];
+    let f = ch.normalize('NFKD').replace(/[\u0300-\u036f\u200b-\u200f\u2060-\u2064\ufeff\u00ad]/g, '');
+    f = [...f].map((c) => LOOKALIKE[c] ?? c).join('');
+    if (f === '&') f = ' and ';
+    for (let k = 0; k < f.length; k++) { text += f[k]; from.push(i); to.push(i + ch.length); }
+    i += ch.length - 1;
+  }
+  return { text, from, to };
+}
+
+// Removes the pack's command words and end phrases (and anything heard as
+// one: a listed mishearing such as "a vast" for "avast", or a listed
+// sound-alike such as "eye aye" or "ayeaye") from text an agent wrote, before
+// the First Mate reads it out. Matching is on words of the folded text, so
+// "aye-aye", "Fire the cannons!", "x/avast", "over & out" and look-alike or
+// full-width letters are all caught.
 // With `keepTicks`, text in backticks (a command, a program name) keeps its
 // shape: a radio phrase in it is replaced by the words "radio word".
 export function scrub(text, pack, { keepTicks = false } = {}) {
   const s = String(text ?? '');
   const phrases = new Set(radioPhrases(pack));
   if (!phrases.size || !s) return s;
+  const { text: f, from: fromAt, to: toAt } = fold(s);
   const width = (x) => x.split(' ').length;
   const longest = Math.max(...[...phrases, ...Object.keys(pack.mishearings ?? {})].map(width)) + 1;
+  const alike = pack.soundalikes ?? {};
+  const sound = (n) => n.split(' ').map((w) => alike[w] ?? w).join(' ');
+  const hit = (n) => n && (phrases.has(n) || units(n).some((u) => phrases.has(u)));
   // Segments that are scanned separately: backtick spans, and the text between them.
   const segs = [];
   if (keepTicks) {
-    let from = 0;
-    for (const m of s.matchAll(/`[^`]*`/g)) {
-      if (m.index > from) segs.push([from, m.index, false]);
+    let at = 0;
+    for (const m of f.matchAll(/`[^`]*`/g)) {
+      if (m.index > at) segs.push([at, m.index, false]);
       segs.push([m.index, m.index + m[0].length, true]);
-      from = m.index + m[0].length;
+      at = m.index + m[0].length;
     }
-    if (from < s.length) segs.push([from, s.length, false]);
-  } else segs.push([0, s.length, false]);
+    if (at < f.length) segs.push([at, f.length, false]);
+  } else segs.push([0, f.length, false]);
   const cut = [];
   for (const [a, b, tick] of segs) {
-    const words = [...s.slice(a, b).matchAll(/[A-Za-z0-9'’]+/g)].map((m) => ({ at: a + m.index, end: a + m.index + m[0].length }));
+    const words = [...f.slice(a, b).matchAll(/[A-Za-z0-9'’]+/g)].map((m) => ({ at: a + m.index, end: a + m.index + m[0].length }));
     for (let i = 0; i < words.length; i++) {
       for (let j = Math.min(words.length, i + longest) - 1; j >= i; j--) {
-        const n = normalize(s.slice(words[i].at, words[j].end), pack);
-        // A window that normalises to the phrase, or to the phrase repeated ("aye aye aye aye").
-        if (n && (phrases.has(n) || units(n).some((u) => phrases.has(u)))) {
-          cut.push([words[i].at, words[j].end, tick ? 'radio word' : '']);
+        const n = normalize(f.slice(words[i].at, words[j].end), pack);
+        // A window that normalises to the phrase, or to the phrase repeated
+        // ("aye aye aye aye"), as written or with its sound-alikes swapped in.
+        if (hit(n) || hit(normalize(sound(n), pack))) {
+          const start = fromAt[words[i].at];
+          const end = toAt[words[j].end - 1];
+          if (cut.length && start < cut.at(-1)[1]) break;
+          cut.push([start, end, tick ? 'radio word' : '']);
           i = j;
           break;
         }

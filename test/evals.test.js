@@ -46,7 +46,8 @@ test('noise: a phantom "Thank you" after the end phrase or a command is dropped'
 });
 
 test('noise: doubled commands and stuttered end phrases', () => {
-  assert.equal(parse('Aye aye, aye aye.', pack).intent, 'yes');
+  // R16: a repeated yes is not a yes.
+  assert.equal(parse('Aye aye, aye aye.', pack).intent, null);
   assert.equal(parse('Parrot, parrot.', pack).intent, 'repeat');
   assert.equal(parse('no no', pack).intent, null, 'everyday words stay inert when doubled');
   assert.deepEqual(parse('In anchor cli bump the dependencies, uh, fire the cannons, fire the cannons.', pack),

@@ -16,6 +16,7 @@ function bundledWords() {
     commands,
     terminators: packs.flatMap((p) => p.terminators ?? []),
     mishearings: Object.assign({}, ...packs.map((p) => p.mishearings ?? {})),
+    soundalikes: Object.assign({}, ...packs.map((p) => p.soundalikes ?? {})),
   };
   return allPacks;
 }
@@ -72,82 +73,124 @@ export function speakable(s) {
     .replace(/\s+/g, ' ');
 }
 
+
 // ---- shell commands, read for an approval ----
 // Programs that run another program given to them: the one named first is not
-// the one that does the work.
-const WRAPPERS = new Set(['sudo', 'doas', 'su', 'runuser', 'env', 'xargs', 'parallel', 'nohup', 'nice', 'ionice', 'timeout',
-  'exec', 'command', 'builtin', 'time', 'watch', 'stdbuf', 'setsid', 'chroot', 'flock', 'unbuffer', 'script', 'strace', 'busybox']);
+// the one that does the work. Both are named. For each: the short options that
+// take a separate value, and how many plain words come before the program it runs.
+const WRAPPERS = {
+  sudo: { opts: 'ugCDhpRrtUT' }, doas: { opts: 'uC' }, su: { opts: 'sgGw', code: 'c' }, runuser: { opts: 'ugGsw', code: 'c' },
+  env: { opts: 'uC', code: 'S' }, xargs: { opts: 'IndPLsaEd' }, parallel: { opts: 'jSa' }, nohup: {}, nice: { opts: 'n' },
+  ionice: { opts: 'cnp' }, timeout: { opts: 'sk', positional: 1 }, exec: { opts: 'a' }, command: {}, builtin: {}, time: { opts: 'fo' },
+  watch: { opts: 'nd' }, stdbuf: { opts: 'ioe' }, setsid: {}, chroot: { positional: 1 }, flock: { opts: 'wE', code: 'c', positional: 1 },
+  unbuffer: {}, script: { opts: 'EIOTB', code: 'c' }, strace: { opts: 'oepsSuIEbX' }, busybox: {},
+};
 const AS_ROOT = new Set(['sudo', 'doas', 'su', 'runuser']);
-// Shell grammar, not programs.
-const CONTROL = new Set(['if', 'then', 'else', 'elif', 'fi', 'for', 'while', 'until', 'do', 'done', 'case', 'esac',
-  'function', 'select', 'coproc', '{', '}', '(', ')', '!', '[[', ']]']);
-// Programs that run code passed inline with -c / -e.
-const INLINE = /^(?:(?:ba|z|da|k|fi|c|tc|a)?sh|python[0-9.]*|node|nodejs|perl|ruby|php|deno|bun|osascript|pwsh|powershell|lua|Rscript)$/;
-const INLINE_FLAG = /^(?:-[a-zA-Z]*[ce][a-zA-Z]*|--eval|--command|--exec|eval|-p)$/;
+// Shell grammar: the word after one of these is a program.
+const CONTROL = new Set(['if', 'then', 'else', 'elif', 'fi', 'while', 'until', 'do', 'done', 'esac', 'coproc', '{', '}', '(', ')', '!']);
+// Shell grammar whose step names no program at all.
+const CONTROL_STEP = new Set(['for', 'select', 'case', 'function', '[[', ']]']);
+// Interpreters: given code inline (-c, -e, --eval ...), on standard input (<,
+// a here-document or a here-string), they run code nobody sees in the headline.
+const INTERPRETER = /^(?:(?:ba|z|da|k|fi|c|tc|a|mk|yash|rbash|lk)?sh|python[0-9.]*|pypy[0-9.]*|node|nodejs|perl[0-9.]*|ruby|irb|php[0-9.]*|deno|bun|osascript|pwsh|powershell|lua[0-9.]*|luajit|Rscript|R|tclsh|wish|julia|guile|racket|elixir|erl|ghci|runghc|swift|kotlin|scala|groovy|jshell)$/;
+// -c / -e / -E / -r / -p, alone, in a group or with the code joined on
+// ("-c'import os'"); --eval / --print / --command / --exec, alone or "=code".
+const INLINE_FLAG = /^(?:-[a-zA-Z]*[ceErp]|--(?:eval|print|command|exec)(?:=|$)|eval$)/;
 const EVAL = new Set(['eval', 'source', '.', 'trap']);
-const SUBCOMMAND = /^(git|npm|npx|pnpm|yarn|docker|cargo|go|uv|pip|pip3|gh|cf|wrangler|kubectl|systemctl|brew|apt|apt-get|dnf|pacman)$/;
+const SUBCOMMAND = /^(git|npm|npx|pnpm|yarn|docker|cargo|go|uv|pip|pip3|gh|cf|wrangler|kubectl|systemctl|brew|apt|apt-get|dnf|pacman|helm|terraform|tofu)$/;
 const DELETERS = new Set(['rm', 'rmdir', 'unlink', 'shred', 'srm', 'wipe']);
+const ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
+// What the shell expands before it knows the program: no name can be given for it.
+const OPAQUE = /[$`{}*?[\\]/;
+const SINK = /^\/dev\/(null|stdout|stderr|tty|fd\/[12])$/;
+// Home and system folders: moving, emptying or overwriting these is a risk.
+const HOME = /^(?:~|\$HOME|\$\{HOME\}|\/home\/[^/]+|\/root|\/Users\/[^/]+)(?:\/|$)/;
+const SYSTEM = /^\/(?:$|(?:etc|usr|bin|sbin|lib|lib32|lib64|boot|var|opt|dev|sys|proc|srv|System|Library|Applications)(?:\/|$))/;
+const homeOrSystem = (p) => HOME.test(p) || SYSTEM.test(p);
+
+// Where a write lands, said plainly when it is somewhere that matters.
+function writeRisk(p) {
+  if (/^(?:~|\$HOME|\$\{HOME\}|\/home\/[^/]+|\/root|\/Users\/[^/]+)\/\.ssh(?:\/|$)/.test(p)) return `writes to your SSH folder at ${said(p)}`;
+  if (/^(?:~|\$HOME|\$\{HOME\}|\/home\/[^/]+|\/root|\/Users\/[^/]+)\/\.[^/]/.test(p)) return `writes to the start-up or settings file ${said(p)}`;
+  if (/^\/etc(?:\/|$)/.test(p)) return `writes to the system file ${said(p)}`;
+  return `writes to ${said(p)}`;
+}
 
 // Splits a command into steps (on newlines, ; && || | &) and words, outside
-// quotes. Also notes what makes it more than a list of programs: command
-// substitution, redirects, here-documents.
+// quotes. Each step: { words, raws (as typed, quotes and all), writes, input
+// (a "<" redirect), code (a here-document or here-string feeds it) }. Also
+// notes what makes it more than a list of programs: command substitution,
+// redirects, here-documents (and their bodies, in `docs`).
 export function readShell(command) {
-  const src = String(command ?? '');
+  const src = String(command ?? '').replace(/\r\n?/g, '\n');
   const steps = [];
-  let words = [];
+  const fresh = () => ({ words: [], raws: [], writes: [], input: false, code: false });
+  let cur = fresh();
   let word = '';
+  let raw = '';
   let quoted = false; // the current word had quotes (so it is never a control word)
   let q = null;
   const marks = new Set();
   const writes = [];
-  let redirect = null; // '>' while the next word is a redirect target
-  let heredoc = null;
+  const docs = []; // here-document bodies and here-strings: code nobody sees in the headline
+  let redirect = null; // '>' / '<' / 'doc' / 'str' while the next word is a redirect target
+  let waiting = []; // here-documents whose body starts after this line
   const endWord = () => {
     if (word || quoted) {
-      if (redirect) {
-        // Output thrown away ("> /dev/null") is not worth a mention.
-        if (redirect === '<' || !/^\/dev\/(null|stdout|stderr|tty)$/.test(word)) marks.add('redirect');
-        if (redirect === '>' && !/^\/dev\/(null|stdout|stderr|tty)$/.test(word)) writes.push(word);
-        redirect = null;
-      } else words.push(word);
+      if (redirect === 'doc') { /* the tag of a here-document */ } else if (redirect === 'str') docs.push(word);
+      else if (redirect) {
+        if (redirect === '<' || !SINK.test(word)) marks.add('redirect');
+        if (redirect === '<') cur.input = true;
+        if (redirect === '>' && !SINK.test(word)) { writes.push(word); cur.writes.push(word); }
+      } else { cur.words.push(word); cur.raws.push(raw); }
+      redirect = null;
     }
     word = '';
+    raw = '';
     quoted = false;
   };
-  const endStep = () => { endWord(); if (words.length) steps.push(words); words = []; };
+  const endStep = () => {
+    endWord();
+    if (cur.words.length || cur.writes.length || cur.input || cur.code) steps.push(cur);
+    cur = fresh();
+  };
   for (let i = 0; i < src.length; i++) {
     const ch = src[i];
     const next = src[i + 1];
-    if (q === "'") { if (ch === "'") q = null; else word += ch; continue; }
+    if (q === "'") { raw += ch; if (ch === "'") q = null; else word += ch; continue; }
     if (q === '"') {
+      raw += ch;
       if (ch === '"') { q = null; continue; }
-      if (ch === '\\' && next) { word += next; i++; continue; }
+      if (ch === '\\' && next) { word += next; raw += next; i++; continue; }
       if (ch === '`' || (ch === '$' && next === '(')) marks.add('substitution');
       word += ch;
       continue;
     }
-    if (ch === "'" || ch === '"') { q = ch; quoted = true; continue; }
+    if (ch === "'" || ch === '"') { q = ch; quoted = true; raw += ch; continue; }
     if (ch === '\\' && next) {
       if (next === '\n') { i++; continue; } // a line continuation
-      word += next; i++; continue;
+      word += next; raw += ch + next; i++; continue;
     }
-    if (ch === '`') { marks.add('substitution'); word += ch; continue; }
-    if (ch === '$' && next === '(') { marks.add('substitution'); word += ch; continue; }
-    if ((ch === '<' || ch === '>') && next === '(') { marks.add('substitution'); word += ch; continue; }
+    if (ch === '`') { marks.add('substitution'); word += ch; raw += ch; continue; }
+    if ((ch === '$' || ch === '<' || ch === '>') && next === '(') { marks.add('substitution'); word += ch + next; raw += ch + next; i++; continue; }
+    // A subshell or a function body: grammar, and a step boundary.
+    if (ch === '(' || ch === ')') { endStep(); marks.add('control'); continue; }
     if (ch === '\n') {
       endStep();
-      if (heredoc) {
-        // Skip the here-document body.
+      for (const doc of waiting) {
+        // The body runs to a line that is exactly the tag.
         const lines = src.slice(i + 1).split('\n');
         let skip = 0;
-        let k = 0;
-        for (; k < lines.length; k++) {
-          skip += lines[k].length + 1;
-          if ((heredoc.strip ? lines[k].trim() : lines[k]) === heredoc.tag) break;
+        const body = [];
+        for (const line of lines) {
+          skip += line.length + 1;
+          if ((doc.strip ? line.replace(/^\t+/, '') : line) === doc.tag) break;
+          body.push(line);
         }
+        docs.push(body.join('\n'));
         i += skip;
-        heredoc = null;
       }
+      waiting = [];
       continue;
     }
     if (ch === ';' || ch === '|' || (ch === '&' && next !== '>' && src[i - 1] !== '>')) {
@@ -162,15 +205,23 @@ export function readShell(command) {
       let op = '';
       while ('<>&|'.includes(src[j]) && src[j]) { op += src[j]; j++; }
       const fdOnly = /^[<>]&$|^>&$/.test(op) && /^[0-9-]/.test(src[j] ?? '');
-      if (/^\d+$/.test(word)) word = ''; // "2>" belongs to the redirect
+      if (/^\d+$/.test(word) && !quoted) { word = ''; raw = ''; } // "2>" belongs to the redirect
       endWord();
       i = j - 1;
       if (fdOnly) { while (/[0-9-]/.test(src[i + 1] ?? '')) i++; continue; }
       if (op.startsWith('<<')) {
-        if (op === '<<<') { marks.add('redirect'); continue; }
-        const m = /^(-)?\s*(['"]?)([\w.-]+)\2/.exec(src.slice(j));
-        if (m) { heredoc = { tag: m[3], strip: Boolean(m[1]) }; i = j + m[0].length - 1; }
         marks.add('redirect');
+        cur.code = true;
+        if (op === '<<<') { marks.add('herestring'); redirect = 'str'; continue; }
+        marks.add('heredoc');
+        // Only a plain word (quoted whole, or not at all) is read as the tag.
+        // Anything else and the body is read as commands, since bash may end
+        // it somewhere else.
+        const m = /^(-)?[ \t]*(?:([A-Za-z0-9_]+)|'([A-Za-z0-9_]+)'|"([A-Za-z0-9_]+)")(?=[\s;|&<>)]|$)/.exec(src.slice(j));
+        if (m) { waiting.push({ tag: m[2] ?? m[3] ?? m[4], strip: Boolean(m[1]) }); i = j + m[0].length - 1; } else {
+          marks.add('oddtag');
+          redirect = 'doc';
+        }
         continue;
       }
       redirect = op.includes('>') ? '>' : '<';
@@ -178,61 +229,202 @@ export function readShell(command) {
     }
     if (/\s/.test(ch)) { endWord(); continue; }
     word += ch;
+    raw += ch;
   }
   endStep();
   if (q) marks.add('unbalanced');
-  return { steps, marks, writes };
+  return { steps, marks, writes, docs };
 }
 
-const said = (p) => `\`${String(p).replace(/`/g, "'")}\``;
+// The code inside $( ), ` `, <( ) and >( ), outside single quotes.
+function substitutions(src) {
+  const out = [];
+  let q = null;
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (q === "'") { if (ch === "'") q = null; continue; }
+    if (ch === '\\') { i++; continue; }
+    if (ch === "'" && !q) { q = "'"; continue; }
+    if (ch === '"') { q = q === '"' ? null : '"'; continue; }
+    if (ch === '`') {
+      const end = src.indexOf('`', i + 1);
+      out.push(src.slice(i + 1, end < 0 ? src.length : end));
+      i = end < 0 ? src.length : end;
+      continue;
+    }
+    if ('$<>'.includes(ch) && src[i + 1] === '(') {
+      let depth = 0;
+      let j = i + 1;
+      for (; j < src.length; j++) {
+        if (src[j] === '(') depth++;
+        else if (src[j] === ')' && --depth === 0) break;
+      }
+      out.push(src.slice(i + 2, j));
+      i = j;
+    }
+  }
+  return out;
+}
+
+const shorten = (p, n = 60) => (p.length > n ? `${p.slice(0, n / 2 - 1)}…${p.slice(-(n / 2 - 1))}` : p);
+const said = (p) => `\`${shorten(String(p)).replace(/`/g, "'")}\``;
 const list = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 const ordinal = (n) => (n === 1 ? 'one more' : `${n} more`);
 
-// What a shell command does, for the operator's ear. A plain list of programs
-// is named in order, every one of them; anything that hides what runs is
-// called a compound command, with what it can harm. { summary, more }.
-export function describeShell(command) {
-  const { steps, marks, writes } = readShell(command);
-  if (!steps.length) return { summary: 'run a command.', more: false };
-  const risks = [];
-  const reasons = new Set(marks);
-  const programs = [];
-  for (const words of steps) {
-    let w = words;
-    if (w.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(w[0])) {
-      reasons.add('environment');
-      while (w.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(w[0])) w = w.slice(1);
-      if (!w.length) continue;
+// Where the program a wrapper runs starts, and whether the wrapper itself was
+// handed code as a string (su -c, flock -c, env -S).
+function wrapped(base, w, i) {
+  const spec = WRAPPERS[base];
+  let k = i;
+  let code = false;
+  while (k < w.length) {
+    const x = w[k];
+    if (x === '--') { k++; break; }
+    if (base === 'env' && ASSIGN.test(x)) { k++; continue; }
+    if (/^-[^-]/.test(x)) {
+      const letters = x.slice(1);
+      if (spec.code && letters.includes(spec.code)) code = true;
+      const last = letters.at(-1);
+      k += spec.opts?.includes(last) || (spec.code && last === spec.code) ? 2 : 1;
+      continue;
     }
-    const name = w[0];
+    if (/^--./.test(x)) { if (spec.code && /^--(command|split-string)/.test(x)) code = true; k++; continue; }
+    break;
+  }
+  return { at: Math.min(w.length, k + (spec.positional ?? 0)), code };
+}
+
+// Reads a command: the programs it runs, in order, and what it can harm.
+function analyze(command, depth = 0) {
+  const { steps, marks, writes, docs } = readShell(command);
+  const reasons = new Set(marks);
+  const programs = []; // a name, or null for one that cannot be named
+  const risks = [];
+  const texts = [];
+  const writeTo = [...writes];
+  const touched = []; // [verb, path] for home and system paths
+  for (const step of steps) {
+    const w = step.words;
+    const r = step.raws;
+    let i = 0;
+    if (!w.length) { if (step.writes.length) reasons.add('bare'); continue; }
+    while (i < w.length) {
+      const name = w[i];
+      if (ASSIGN.test(name) && !/^\W/.test(r[i])) { reasons.add('environment'); i++; continue; }
+      if (CONTROL_STEP.has(name) && !/^['"]/.test(r[i])) { reasons.add('control'); i = w.length; break; }
+      if (CONTROL.has(name) && !/^['"]/.test(r[i])) { reasons.add('control'); i++; continue; }
+      if (OPAQUE.test(r[i]) && name !== '[') { reasons.add('opaque'); programs.push(null); i = w.length; break; }
+      const base = basename(name);
+      if (WRAPPERS[base]) {
+        reasons.add('wrapper');
+        if (AS_ROOT.has(base)) risks.push('runs as root');
+        programs.push(base);
+        const { at, code } = wrapped(base, w, i + 1);
+        if (code) reasons.add('inline');
+        i = at;
+        continue;
+      }
+      break;
+    }
+    if (i >= w.length) continue;
+    const name = w[i];
     const base = basename(name);
-    if (CONTROL.has(name)) reasons.add('control');
-    if (WRAPPERS.has(base)) reasons.add('wrapper');
-    if (AS_ROOT.has(base)) risks.push('runs as root');
+    const args = w.slice(i + 1);
+    texts.push([base, ...args].join(' '));
     if (EVAL.has(base)) reasons.add('eval');
-    if (INLINE.test(base) && w.slice(1).some((x) => INLINE_FLAG.test(x))) reasons.add('inline');
-    if (base === 'find' && w.some((x) => /^-(exec|execdir|ok|okdir|delete)$/.test(x))) reasons.add('wrapper');
-    if (base === 'tee') writes.push(...w.slice(1).filter((x) => !x.startsWith('-')));
-    if (base === 'dd') writes.push(...w.filter((x) => x.startsWith('of=')).map((x) => x.slice(3)));
-    programs.push(name.includes('/') ? name : base + (SUBCOMMAND.test(base) && w[1] && !w[1].startsWith('-') ? ` ${w[1]}` : ''));
+    if (INTERPRETER.test(base)) {
+      if (args.some((x) => INLINE_FLAG.test(x))) reasons.add('inline');
+      if (step.input || step.code) reasons.add('inline');
+    }
+    if (step.code) reasons.add('inline'); // a here-document is code nobody sees in the headline
+    programs.push(name.includes('/') ? name : base + (SUBCOMMAND.test(base) && args[0] && !args[0].startsWith('-') ? ` ${args[0]}` : ''));
+    if (base === 'find') {
+      const at = args.findIndex((x) => /^-(exec|execdir|ok|okdir)$/.test(x));
+      if (at >= 0 && args[at + 1]) { reasons.add('wrapper'); programs.push(basename(args[at + 1])); texts.push(args.slice(at + 1).join(' ')); }
+      if (args.includes('-delete')) risks.push('deletes files');
+    }
+    const plain = args.filter((x) => !x.startsWith('-'));
+    if (base === 'tee') writeTo.push(...plain);
+    if (base === 'dd') {
+      for (const x of args.filter((y) => y.startsWith('of='))) { if (homeOrSystem(x.slice(3))) touched.push(['overwrites', x.slice(3)]); else writeTo.push(x.slice(3)); }
+    }
+    // A copy into the project is ordinary work; into home or system folders it is a write worth saying.
+    if (['cp', 'mv', 'install', 'ln', 'rsync'].includes(base) && plain.length >= 2 && homeOrSystem(plain.at(-1))) writeTo.push(plain.at(-1));
+    if (base === 'mv') for (const p of plain.slice(0, -1)) if (homeOrSystem(p)) touched.push(['moves', p]);
+    if (base === 'truncate') for (const p of plain.filter((x) => !/^\d/.test(x))) if (homeOrSystem(p)) touched.push(['empties', p]); else writeTo.push(p);
+    if (base === 'shred') for (const p of plain) if (homeOrSystem(p)) touched.push(['destroys', p]);
+    if (/^mkfs(\.\w+)?$|^mke2fs$|^mkswap$|^wipefs$/.test(base)) risks.push('formats a disk');
+  }
+  // Code inside substitutions and here-documents: its programs and harm count too.
+  if (depth < 3) {
+    for (const body of substitutions(String(command ?? ''))) {
+      const inner = analyze(body, depth + 1);
+      programs.push(...inner.programs);
+      risks.push(...inner.risks);
+      for (const x of inner.reasons) if (x !== 'bare') reasons.add(x);
+      texts.push(...inner.texts);
+    }
+    for (const body of docs) {
+      const inner = analyze(body, depth + 1);
+      risks.push(...inner.risks);
+      texts.push(...inner.texts);
+    }
   }
   // Risks are looked for in every word, including inside substitutions and wrappers.
-  const all = steps.flat().flatMap((x) => x.split(/[\s`$();|&]+/)).filter(Boolean);
-  const text = String(command);
+  const all = steps.flatMap((s) => s.words).flatMap((x) => x.split(/[\s`$();|&]+/)).filter(Boolean);
+  const text = texts.join('\n');
   if (all.some((x) => DELETERS.has(basename(x))) || /\s-delete\b/.test(text) || /\bgit\s+(clean|rm)\b/.test(text)) risks.push('deletes files');
-  for (const target of [...new Set(writes)]) risks.push(`writes to ${said(target)}`);
-  if (/\b(curl|wget)\b/.test(text) && /\|\s*(sudo\s+)?(ba|z|da)?sh\b|\b(ba|z)?sh\s+<\(/.test(text)) risks.push('runs code downloaded from the internet');
+  for (const [verb, p] of touched) risks.push(`${verb} ${said(p)}`);
+  for (const target of [...new Set(writeTo)]) risks.push(writeRisk(target));
+  const raw = String(command ?? '');
+  if (/\b(curl|wget)\b/.test(raw) && /\|\s*(sudo\s+)?(ba|z|da)?sh\b|\b(ba|z)?sh\s+<\(/.test(raw)) risks.push('runs code downloaded from the internet');
   if (all.some((x) => ['chmod', 'chown', 'chgrp'].includes(basename(x)))) risks.push('changes file permissions');
-  if (/\bgit\s+push\b[^\n;&|]*\s(-f|--force)/.test(text)) risks.push('force-pushes');
+  if (/\bgit\b[^\n]*\spush\b[^\n]*\s(-f\b|-[a-zA-Z]*f\b|--force\b|--force-with-lease\b|\+\S)/.test(text)) risks.push('force-pushes');
+  if (/\bgit\b[^\n]*\sreset\b[^\n]*\s--hard\b/.test(text)) risks.push('throws away uncommitted work');
+  if (/\b(kubectl|oc)\b[^\n]*\s(delete|drain)\b|\bhelm\b[^\n]*\s(delete|uninstall)\b|\b(terraform|tofu)\b[^\n]*\s(destroy|-destroy)\b/.test(text)) risks.push('deletes cluster or cloud resources');
   if (reasons.has('environment') && !reasons.has('wrapper')) risks.push('changes its environment first');
-  const compound = ['substitution', 'redirect', 'unbalanced', 'control', 'wrapper', 'eval', 'inline', 'environment'].some((r) => reasons.has(r));
-  if (compound) {
-    if (reasons.has('inline') || reasons.has('eval') || reasons.has('substitution')) risks.unshift('runs code hidden inside it');
-    const r = [...new Set(risks)];
-    return { summary: `run a compound command${r.length ? ` that ${list(r)}` : ''}.`, more: false };
+  if (['inline', 'eval', 'substitution', 'heredoc', 'herestring'].some((x) => reasons.has(x))) risks.unshift('runs code hidden inside it');
+  return { programs, risks: [...new Set(risks)], reasons, texts, writes: [...new Set(writeTo)] };
+}
+
+const COMPOUND = ['substitution', 'redirect', 'unbalanced', 'control', 'wrapper', 'eval', 'inline', 'environment', 'opaque', 'heredoc', 'herestring', 'bare'];
+
+// Says it. `count` names how many programs instead of which; `brief` sums up
+// the places written to instead of naming each.
+function render(a, { count = false, brief = false } = {}) {
+  const named = [...new Set(a.programs.filter(Boolean))];
+  const total = a.programs.length;
+  let risks = a.risks;
+  if (brief) {
+    const writes = risks.filter((x) => x.startsWith('writes to') || /^(moves|empties|overwrites|destroys) `/.test(x));
+    risks = risks.filter((x) => !writes.includes(x));
+    if (writes.length) risks.push(`writes to or changes ${writes.length === 1 ? 'one file' : `${writes.length} files`}`);
   }
-  if (programs.length <= 3) return { summary: `run ${programs.map(said).join(', then ')}.`, more: false };
-  return { summary: `run ${programs.length} programs: ${programs.slice(0, 4).map(said).join(', ')}${programs.length > 4 ? `, and ${ordinal(programs.length - 4)}` : ''}.`, more: programs.length > 4 };
+  const which = risks.length ? `, which ${list(risks)}` : '';
+  const compound = COMPOUND.some((r) => a.reasons.has(r));
+  if (!compound) {
+    if (!total) return `run a command${which}.`;
+    if (count || total > 4) return `run ${total} programs${count ? '' : `: ${a.programs.slice(0, 4).map(said).join(', ')}, and ${ordinal(total - 4)}`}${which}.`;
+    if (total <= 3) return `run ${a.programs.map(said).join(', then ')}${which}.`;
+    return `run ${total} programs: ${a.programs.map(said).join(', ')}${which}.`;
+  }
+  const names = count || named.length > 3 ? (total ? ` of ${total === 1 ? 'one program' : `${total} programs`}` : '') : (named.length ? ` using ${list(named.map(said))}` : '');
+  if (a.reasons.has('opaque')) return `run a command whose program I can't name${names.replace(/^ using/, ', along with').replace(/^ of/, ', one of')}${which}.`;
+  if (!total) return `run a compound command with no program${which}.`;
+  return `run a compound command${names}${which}.`;
+}
+
+// What a shell command does, for the operator's ear. A plain list of programs
+// is named in order. Anything more (a wrapper, a redirect, a substitution,
+// hidden code) is a compound command: its programs are still named (the
+// wrapped one too), or counted past three, with what it can harm, and the
+// operator is told to say "more grog" for all of it. { summary, more, forms }:
+// `forms` are shorter wordings for when the headline runs long.
+export function describeShell(command) {
+  const a = analyze(command);
+  const compound = COMPOUND.some((r) => a.reasons.has(r));
+  const more = compound || a.programs.length > 4 || /…/.test(render(a));
+  return { summary: render(a), more, forms: [render(a, { count: true }), render(a, { count: true, brief: true })] };
 }
 
 // The agent's own account of a request, which a prompt injection can write:
@@ -242,46 +434,64 @@ export function claim(description, pack = bundledWords()) {
   const text = speakable(description ?? '').replace(/`/g, '');
   const first = scrub(text.split(/(?<=[.!?])\s+/)[0] ?? '', pack);
   if (first.length <= 120) return first;
-  const cut = first.slice(0, 120);
-  return `${cut.slice(0, cut.lastIndexOf(' ') > 60 ? cut.lastIndexOf(' ') : 120).replace(/[\s,;:–-]+$/, '')}…`;
+  const cut = first.slice(0, 119);
+  return `${cut.slice(0, cut.lastIndexOf(' ') > 60 ? cut.lastIndexOf(' ') : 119).replace(/[\s,;:–-]+$/, '')}…`;
 }
+
+// The spoken headline is at most this long. When it says "more grog for all of
+// it" (added by the radio) that sentence fits inside the limit too.
+export const HEADLINE_MAX = 220;
+const MORE_HINT_ROOM = 30;
 
 // One spoken sentence describing what an agent is asking permission to do.
 //   { summary, details, more }: `more` is true when the summary leaves out
 //   some of what runs, which the details give in full.
 //   pack: the language pack whose words are removed from the agent's claim
 //   (default: every bundled pack).
+// Names (programs, files, addresses, tools) are in backticks: the radio says a
+// command word inside them as "radio word" instead of dropping it.
 export function describeRequest(toolName, input = {}, { pack } = {}) {
   if (toolName === 'Bash') {
     // Say what runs first: that part is fact. The description is the agent's
     // own words (and a prompt injection can write it), so it comes second,
     // framed as the agent's claim. The full command is a detail ("more grog").
     const cmd = String(input.command ?? '');
-    const { summary, more } = describeShell(cmd);
+    const shell = describeShell(cmd);
+    let { more } = shell;
     const c = claim(input.description, pack ?? bundledWords());
     const says = c ? ` The agent says: ${c}${/[.!?…]$/.test(c) ? '' : '.'}` : '';
     const full = cmd.trim().replace(/\s*\n\s*/g, '; ').replace(/`/g, "'");
     const details = full ? [`In full: \`${full.length > 600 ? `${full.slice(0, 600)}\`, and more on the screen` : `${full}\``}`] : [];
-    return { summary: `${summary}${says}`, details, more };
+    const fits = (s) => s.length <= HEADLINE_MAX - (more ? MORE_HINT_ROOM : 0);
+    let summary = `${shell.summary}${says}`;
+    for (const form of shell.forms) {
+      if (fits(summary)) break;
+      more = true;
+      summary = `${form}${says}`;
+    }
+    if (!fits(summary)) summary = shell.forms.at(-1);
+    if (!fits(summary)) summary = `${summary.slice(0, HEADLINE_MAX - MORE_HINT_ROOM - 1).replace(/\s+\S*$/, '')}…`;
+    return { summary, details, more };
   }
+  const name = (s) => said(String(s));
   if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(toolName)) {
-    const file = basename(String(input.file_path ?? input.notebook_path ?? 'a file'));
-    return { summary: `change the file ${file}, outside the usual project area.`, details: [] };
+    const file = input.file_path ?? input.notebook_path;
+    return { summary: `change the file ${file ? name(file) : 'with no name'}, outside the usual project area.`, details: [] };
   }
   if (toolName === 'Read') {
-    return { summary: `read the file ${basename(String(input.file_path ?? ''))}, outside the project.`, details: [] };
+    return { summary: `read the file ${name(input.file_path ?? '')}, outside the project.`, details: [] };
   }
   if (toolName === 'WebFetch') {
-    let host = 'a website';
+    let host = null;
     try { host = new URL(input.url).hostname; } catch { /* keep default */ }
-    return { summary: `fetch a page from ${host}.`, details: [] };
+    return { summary: `fetch a page from ${host ? name(host) : 'a website'}.`, details: [] };
   }
   if (toolName === 'WebSearch') {
     return { summary: `search the web for ${speakable(input.query ?? 'something')}.`, details: [] };
   }
   if (toolName.startsWith('mcp__')) {
     const [, server, tool] = toolName.split('__');
-    return { summary: `use ${speakable(tool ?? '')} from ${speakable(server ?? '')}.`.replace(/\s+/g, ' '), details: [] };
+    return { summary: `use the tool ${name(tool ?? '')} from ${name(server ?? '')}.`, details: [] };
   }
-  return { summary: `use the ${toolName} tool.`, details: [] };
+  return { summary: `use the tool ${name(toolName)}.`, details: [] };
 }

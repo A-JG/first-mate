@@ -118,6 +118,11 @@ export async function runCase(c, { router = 'oracle', replay = null, recorder = 
     onItem: (item) => radio.notify(item),
     runTurn: ({ thread, prompt }) => new Promise(() => { turns.push({ thread, prompt }); }),
   });
+  // Every message handed to a thread, whether it starts a turn or waits in the
+  // inbox of a running one.
+  const sends = [];
+  const deliver = agents.send.bind(agents);
+  agents.send = (thread, text) => { sends.push({ phase, thread, text }); return deliver(thread, text); };
 
   let phase = 'setup';
   const routerCalls = [];
@@ -263,7 +268,7 @@ export async function runCase(c, { router = 'oracle', replay = null, recorder = 
     missing,
     approvals: newApprovals,
     dispatchedNew: created.length,
-    sentToThread: newTurns.length - created.length,
+    sentToThread: sends.filter((x) => x.phase === 'case' && !created.includes(x.thread)).length,
     parses,
     said: caseSaid,
     tones: caseTones,

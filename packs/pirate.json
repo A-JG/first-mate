@@ -20,6 +20,17 @@
   "newProject": ["maiden voyage"],
   "newThread": ["set sail"],
   "callsigns": ["Kraken", "Galleon", "Sparrow", "Blackbeard", "Corsair", "Flint", "Barnacle", "Cutlass", "Doubloon", "Scallywag", "Buccaneer", "Tortuga", "Musket", "Plunder", "Maelstrom", "Siren", "Leviathan", "Albatross", "Marauder", "Crossbones", "Trident", "Calypso", "Privateer", "Scurvy", "Lagoon", "Bounty"],
+  "soundalikes": {
+    "_about": "Words that sound like part of a command word. Only used to keep these words out of what an agent has the First Mate say, never to hear the captain.",
+    "eye": "aye",
+    "ay": "aye",
+    "ai": "aye",
+    "i": "aye",
+    "ayeaye": "aye aye",
+    "eyeeye": "aye aye",
+    "avasst": "avast",
+    "avaast": "avast"
+  },
   "mishearings": {
     "eye eye": "aye aye",
     "i i": "aye aye",
@@ -112,7 +123,6 @@
       "{callsign} has yer leave."
     ],
     "denied": "{callsign} is denied.",
-    "deniedWithNote": "{callsign} is denied, with yer orders.",
     "noted": ["Aye.", "Aye, captain.", "Noted, captain.", "Very good, captain.", "Logged."],
     "signedOff": [
       "{callsign} rests with Davy Jones.",

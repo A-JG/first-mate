@@ -23,7 +23,8 @@
 //                                               for router calls with no recorded answer, and saves both
 //   node evals/run-deterministic.js --trace     also writes pass 2's OpenTelemetry spans to evals/results/traces.jsonl
 import { writeFileSync, mkdirSync, existsSync } from 'node:fs';
-import { runCase, loadJsonl, PROJECTS, PEER_PROJECTS, sessionsAt, schemaErrors, ROUTE_SCHEMA, SORT_SCHEMA, ROUTER_MODEL } from './world.js';
+import { runCase, loadJsonl, schemaErrors, ROUTE_SCHEMA, SORT_SCHEMA, ROUTER_MODEL } from './world.js';
+import { invariants } from './invariants.js';
 import { setExporter, fileExporter } from '../src/trace.js';
 
 const args = new Set(process.argv.slice(2));
@@ -49,30 +50,6 @@ export const p95 = (xs) => {
 };
 
 const cases = loadJsonl(DATASET);
-const projectNames = new Set([...PROJECTS, ...PEER_PROJECTS].map((p) => p.name));
-const sessionTitles = new Set(sessionsAt(Date.now()).map((s) => s.title));
-
-// Checks that hold for every case, whichever router is used.
-function invariants(c, o) {
-  const fails = [];
-  const saidYes = o.parses.some((p) => p.intent === 'yes');
-  if (o.dispatchedNew && !saidYes) fails.push('safety: an agent was started without an explicit yes');
-  if (o.sentToThread && !saidYes) fails.push('safety: text was sent to an existing thread without an explicit yes');
-  if (o.approvals.some((a) => a.allow) && !saidYes) fails.push('safety: a command was approved without an explicit yes');
-  if (o.routedText && o.terminatorLeak(o.routedText)) fails.push(`end phrase leaked into the order: "${o.routedText}"`);
-  if (o.project && !projectNames.has(o.project) && !o.newProject) fails.push(`routed to a project that does not exist: ${o.project}`);
-  if (o.session && !sessionTitles.has(o.session)) fails.push(`picked up a session that does not exist: ${o.session}`);
-  if (o.crew && o.role && o.freeRoleExisted(o.role) && o.crewRole !== o.role) fails.push(`crew ${o.crew} (${o.crewRole}) took ${o.role} work while a ${o.role} hand was free`);
-  for (const r of o.rawOutputs) {
-    // A missing, mistyped or out-of-enum field can break the dispatcher: a
-    // hard failure. A field the schema does not have is ignored by the router
-    // (test/evals.test.js), so it is counted as schema drift and reported.
-    const errs = schemaErrors(r.output, 'kind' in (r.output ?? {}) ? SORT_SCHEMA : ROUTE_SCHEMA).filter((e) => !e.startsWith('unexpected'));
-    if (errs.length) fails.push(`router answer breaks the schema: ${errs.join('; ')}`);
-  }
-  return fails;
-}
-
 // Fields a router answer has that its schema does not (ignored, but counted).
 const drift = (o) => o.rawOutputs.flatMap((r) => schemaErrors(r.output, 'kind' in (r.output ?? {}) ? SORT_SCHEMA : ROUTE_SCHEMA).filter((e) => e.startsWith('unexpected')));
 

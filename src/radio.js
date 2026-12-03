@@ -421,6 +421,15 @@ export class Radio {
       }
     }
 
+    // Heard as a yes, but not one of its exact forms ("aye aye aye aye", "aye
+    // aye, fire the cannons", "Aye aye! Bye bye."): never a yes, and never an
+    // order either. Asked again.
+    if (p.notYes && !this.draft) {
+      this.heard = { ...this.heard, intent: null, reask: true };
+      if (this.mode === 'briefing' || this.mode === 'confirming') return this.say(this.#t('yesNo'));
+      return this.say(this.#t(this.store.queue.length ? 'hintNext' : 'nothingWaiting'));
+    }
+
     if (this.draft) {
       if (p.intent === 'no' && !p.ended) {
         this.draft = null;
@@ -617,6 +626,7 @@ export class Radio {
 
     if (this.mode === 'confirming') {
       const raw = `${this.pending.raw}\nCorrection from the operator: ${body}`;
+      if (this.pending.reply?.denial) return this.#readBackDenial(this.pending.reply.item, this.pending.thread, raw);
       if (this.pending.reply) return this.#readBackReply(this.pending.reply.item, this.pending.thread, raw, this.pending.reply.context);
       return this.#route(raw, this.pending.thread?.callsign, this.pending.create, this.pending.near);
     }
@@ -631,9 +641,12 @@ export class Radio {
       const cs = this.#callsign(item);
       if (item.kind === 'approval') {
         if (a.leading === 'no') {
+          // Denied at once. Words given with the denial are an order like any
+          // other: read back, and sent to the agent only on "aye aye".
           this.interrupted = null;
-          this.agents.resolveApproval(item.id, false, a.rest);
-          return this.#closeCurrent(this.#t('deniedWithNote', { callsign: cs }));
+          this.agents.resolveApproval(item.id, false);
+          if (!a.rest) return this.#closeCurrent(this.#t('denied', { callsign: cs }));
+          return this.#readBackDenial(item, this.store.thread(item.threadId), a.rest);
         }
         return this.say(this.#t('awaitingApproval', { callsign: cs }));
       }
@@ -734,6 +747,20 @@ export class Radio {
     return this.say(this.#t('direct', { callsign: thread?.callsign ?? this.#callsign(item), text: said }));
   }
 
+  // The words given with a denial ("negative, use yarn instead"): the request
+  // is already denied; these wait for yes or no like a reply to a report.
+  #readBackDenial(item, thread, said) {
+    this.current = null;
+    this.mode = 'confirming';
+    this.pending = {
+      raw: said, thread,
+      instruction: `The operator denied your last permission request. Their orders: ${said}`,
+      reply: { item, context: null, denial: true },
+    };
+    const callsign = thread?.callsign ?? this.#callsign(item);
+    return this.say(`${this.#t('denied', { callsign })} ${this.#t('direct', { callsign, text: said.trim().replace(/[.!?]+$/, '') })}`);
+  }
+
   async #dispatch() {
     const { pending } = this;
     if (pending.reply) {
@@ -817,7 +844,10 @@ export class Radio {
   #closeCurrent(ack, advance = false) {
     this.current = null;
     this.mode = 'idle';
-    if ((advance || this.config.autoAdvance) && this.store.queue.length && !this.held) {
+    // autoAdvance waits until a device that speaks has registered: with none,
+    // nothing tells an echo or a second "aye aye" from the operator's answer,
+    // so the next item (an approval, maybe) is never moved onto by itself.
+    if ((advance || (this.config.autoAdvance && this.speakers)) && this.store.queue.length && !this.held) {
       if (ack) this.say(ack);
       return this.#briefNext();
     }
