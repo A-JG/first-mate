@@ -213,3 +213,22 @@ test('H4 r4 finding 4: removing one command word never joins the halves around i
   await n.ask('ls', 'Check aye walk belay the plank aye status.');
   for (const line of n.said) assert.doesNotMatch(plainWords(line.replace(/Aye aye, or walk the plank\?$/, '')), radioWords, line);
 });
+
+// ---- Finding 5: the headline stays inside HEADLINE_MAX ----
+
+test('H4 r4 finding 5: dropping the agent\'s claim leaves room for "more grog"', () => {
+  const command = '/usr/local/bin/very-long-program-name-alpha-one-1234567890; /usr/local/bin/very-long-program-name-beta-two-12345678901; /usr/local/bin/very-long-program-name-gamma-three-12345678';
+  const r = describeRequest('Bash', { command, description: 'Description that does not fit alongside the 200-char command.' });
+  assert.equal(r.more, true);
+  assert.ok(`${r.summary} Say more grog for all of it.`.length <= 220, r.summary);
+  assert.equal(r.summary, 'run 3 programs.');
+});
+
+test('H4 r4 finding 5: a web search names its query in backticks, shortened', () => {
+  const query = Array.from({ length: 40 }, (_, k) => `word${k}`).join(' ');
+  const r = describeRequest('WebSearch', { query });
+  assert.ok(r.summary.length <= 220, r.summary);
+  assert.match(r.summary, /^search the web for `[^`]+`\.$/);
+  assert.equal(describeRequest('WebSearch', { query: 'node test runner' }).summary, 'search the web for `node test runner`.');
+  assert.equal(describeRequest('WebSearch', { query: 'a `b` c' }).summary, "search the web for `a 'b' c`.");
+});
