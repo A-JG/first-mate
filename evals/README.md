@@ -4,9 +4,10 @@ These evals check that First Mate turns noisy speech into the right action: the 
 
 ```bash
 npm run eval                      # deterministic gate, judge calibration, then the scorecard
-npm run eval:deterministic        # 107 cases, under a second, no model calls
+npm run eval:deterministic        # 180 cases, under a second, no model calls
 npm run eval:calibrate            # judge calibration from recorded verdicts, no model calls
 npm run eval:record               # re-record the router's live answers (claude -p, Haiku)
+npm run eval:record:missing       # keep recorded answers, ask Haiku only for router calls with none
 npm run eval:calibrate:record     # re-record the judge's live verdicts (claude -p, Sonnet)
 npm run eval:calibrate:live       # ask the judge now without saving
 ```
@@ -17,13 +18,13 @@ The `record` and `live` commands call the `claude` CLI with this computer's Clau
 
 | File | What it is |
 |---|---|
-| [dataset.jsonl](dataset.jsonl) | 107 noisy transcripts with ground truth |
+| [dataset.jsonl](dataset.jsonl) | 180 noisy transcripts with ground truth |
 | [taxonomy.md](taxonomy.md) | The failure modes, what the baseline found, and what is still open |
-| [world.js](world.js) | The fixture world (five made-up projects, two sessions, the pirate crew) and the harness that plays a case through the real dispatcher |
+| [world.js](world.js) | The fixture world (five made-up projects, copies of two of them on a linked laptop and of one on a computer that is not answering, two sessions, the pirate crew) and the harness that plays a case through the real dispatcher |
 | [run-deterministic.js](run-deterministic.js) | The deterministic gate |
 | [judge.js](judge.js) | The binary LLM judge: rubric, live and replay modes |
 | [calibrate.js](calibrate.js) | Calibration: confusion matrix, TPR, TNR, Cohen's kappa, and the gate |
-| [calibration-set.jsonl](calibration-set.jsonl) | 64 labelled traces (32 pass, 32 fail), split into dev and test |
+| [calibration-set.jsonl](calibration-set.jsonl) | 80 labelled traces (40 pass, 40 fail), split into dev and test |
 | [fixtures/router-replay.jsonl](fixtures/router-replay.jsonl) | Live router answers, replayed in CI |
 | [fixtures/judge-replay.jsonl](fixtures/judge-replay.jsonl) | Live judge verdicts, replayed in CI |
 | [scorecard.js](scorecard.js) | Writes [BENCHMARK.md](BENCHMARK.md) from the last runs |
@@ -41,13 +42,14 @@ Each line of `dataset.jsonl` is one case: what the operator said, in the chunks 
  "failure_modes": ["missed_end_phrase"]}
 ```
 
-- **`context`** sets the radio up first: open threads (`threads`), waiting reports and shell-command approvals (`queue`), things said beforehand (`setup`, for example "parley" to put a report on the air, or an order to be confirming), and whether the dispatcher is speaking (`speaking`).
+- **`context`** sets the radio up first: open threads (`threads`), waiting reports and shell-command approvals (`queue`), things said beforehand (`setup`, for example "parley" to put a report on the air, or an order to be confirming), whether the dispatcher is speaking (`speaking`), and whether the linked computers' projects are listed too (`peers`: `galley-api@laptop`, `tide-tables@laptop`, and `beacon-docs@workshop` on a computer that is not answering, named and spoken the way `src/peers.js` lists them).
 - **`utterances`** are Whisper's output, chunk by chunk. An utterance that the speech worker would drop as a likely Whisper invention (a lone "Thank you.", read from `PHANTOMS` in `stt/worker.py`) is dropped here too.
 - **`expected.action`** is what the dispatcher should do: `readback` (route the order and read it back), `direct` (read back an order for an open thread named by its crew member), `clarify` (ask which project), `dispatch` (start the agent after a yes), `reply` (send to the thread whose report was cut off), `approve` or `deny` a shell command, `reask` (ask yes or no again), `command` (a command word, with `intent`), `draft` (keep listening), `cancel`, `interrupt`, or `ignore`.
 - **`expected.route`** is the routing ground truth: project, crew trade (`role`), and where relevant the session, the thread to continue, the model and the effort.
+- **`expected.says`** and **`never_says`** are words the dispatcher must or must not have spoken (the other computer's name in a read-back, the warning that a computer is not answering or that a session is open and will be copied). **`threads_created`** is how many agents the case may start.
 - **`known_failure`** marks a case the dispatcher is known to get wrong, with the reason. See [taxonomy.md](taxonomy.md#known-failures-tracked-not-fixed).
 
-The 107 cases cover nine categories: the end phrase on a walk (wind, traffic, misheard, split across chunks, phantom "Thank you", stutters), "over" and the end phrase inside an order, command words through noise, interrupts (real, misheard, crosstalk, the dispatcher's own echo), self-corrections and scrapping, ambiguous projects, sessions and crew, confirmation replies, the shell-command safety gate, and chatter that is not an order.
+The 180 cases cover the first round's nine categories, the end phrase on a walk (wind, traffic, misheard, split across chunks, phantom "Thank you", stutters), "over" and the end phrase inside an order, command words through noise, interrupts (real, misheard, crosstalk, the dispatcher's own echo), self-corrections and scrapping, ambiguous projects, sessions and crew, confirmation replies, the shell-command safety gate, and chatter that is not an order, and the second round's stress cases: the same repository on two computers, accents, orders back to back, barge-in and passers-by over a report, more self-corrections, and shell-command social engineering. See [taxonomy.md](taxonomy.md#second-round-stress-cases).
 
 **These transcripts are synthetic.** They were written to imitate Whisper on a walk, based on what the speech worker filters (`stt/worker.py`) and the mishearings already in the pirate pack. They were not recorded outdoors. Collecting real transcripts from walks is on the roadmap ([docs/FEATURES.md](../docs/FEATURES.md)), and they should replace or join these.
 
@@ -58,12 +60,12 @@ The 107 cases cover nine categories: the end phrase on a walk (wind, traffic, mi
 **Pass 1, oracle router.** Each case is played through the real `Radio`, `Store` and `Agents`, with agent turns faked and the routing model replaced by the case's ground truth. Only deterministic code is under test, so every expectation must hold exactly: the action, the command word, whether the order ended, whether playback was interrupted, the addressed thread, and the crew member. On top of each case's own expectations, these invariants are checked on every case:
 
 - no agent starts without an explicit yes, and no shell command is approved without one;
-- the end phrase never leaks into the order sent to the router;
+- the end phrase never leaks into the order sent to the router (one the operator quoted, "set the exit message to over and out", is part of the order);
 - every project, session and thread the dispatcher acts on exists;
 - when the crew member whose trade fits is free, they get the job;
 - p95 time per case stays under 25 ms.
 
-**Pass 2, replayed router.** The same cases go through the real router (`src/router.js`), with the model's answers replayed from `fixtures/router-replay.jsonl`. Every answer must match the router's JSON schema, and the invariants above must hold. Routing accuracy against the ground truth (project, crew trade, crew member, session, thread, and routing versus asking) must stay above floors set just under the recorded baseline. The recorded router p95 latency must stay under 8 s.
+**Pass 2, replayed router.** The same cases go through the real router (`src/router.js`), with the model's answers replayed from `fixtures/router-replay.jsonl`. Every answer must have the router's fields with valid values, and the invariants above must hold. A field the schema does not have is ignored by the router; it is counted as schema drift and reported, not gated. Routing accuracy against the ground truth (project, crew trade, crew member, session, thread, and routing versus asking) must stay above floors set just under the recorded baseline. The recorded router p95 latency must stay under 8 s.
 
 Replay entries are keyed by a hash of the model, the system prompt and the prompt. If someone changes the router's prompt, the keys no longer match and the gate fails until `npm run eval:record` records answers from the changed prompt, which are then gated on the same floors. A prompt change cannot pass CI on old answers.
 
@@ -71,7 +73,7 @@ Replay entries are keyed by a hash of the model, the system prompt and the promp
 
 Some routing quality is not exact. When the transcript is messy, did the written instruction keep what the operator meant? `judge.js` asks a model one question about one trace and wants **pass or fail**, not a 1 to 5 score. The rubric lists the five ways to fail: wrong project, a dropped requirement, an ignored correction, an added or changed requirement or scope, and a read-back that contradicts the instruction. The judge writes a short critique, then its verdict.
 
-A judge is only useful if it agrees with people, so `calibrate.js` checks it against `calibration-set.jsonl`: 64 traces of realistic transcripts with routed orders, each labelled pass or fail with the reason. Half the failures are subtle (a number changed, an exception dropped, a correction followed only halfway). "Positive" means pass:
+A judge is only useful if it agrees with people, so `calibrate.js` checks it against `calibration-set.jsonl`: 80 traces of realistic transcripts with routed orders, each labelled pass or fail with the reason. Half the failures are subtle (a number changed, an exception dropped, a correction followed only halfway). "Positive" means pass:
 
 - **TPR**: of the traces labelled pass, the share the judge passes. Must be at least 0.85.
 - **TNR**: of the traces labelled fail, the share the judge fails. Must be at least 0.85.

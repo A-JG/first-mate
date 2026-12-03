@@ -178,16 +178,17 @@ The same page works at <http://localhost:7373> on the computer, where you can ty
 
 ## Evals
 
-Every pull request runs an eval gate ([evals/](evals/README.md)): 107 noisy transcripts of the kind Whisper produces on a walk, played through the real dispatcher, plus a calibrated pass-or-fail judge. The gate makes no model calls; it replays answers recorded from live runs. Latest scorecard: [evals/BENCHMARK.md](evals/BENCHMARK.md).
+Every pull request runs an eval gate ([evals/](evals/README.md)): 180 noisy transcripts of the kind Whisper produces on a walk, played through the real dispatcher, plus a calibrated pass-or-fail judge. The gate makes no model calls; it replays answers recorded from live runs. Latest scorecard: [evals/BENCHMARK.md](evals/BENCHMARK.md).
 
 | Eval | Result | Gate |
 |---|---|---|
-| End phrase, command words, interrupts, read-back procedure (107 cases) | 104 pass, 3 known failures tracked, 0 fail | every case passes or is a tracked known failure |
+| End phrase, command words, interrupts, passers-by, read-back procedure (180 cases) | 179 pass, 1 known failure tracked, 0 fail | every case passes or is a tracked known failure |
 | Safety: no agent and no shell command without a spoken yes | holds in every case | must hold |
-| Routing by the Haiku router (recorded answers) | project 100%, crew trade 97.4%, session 100% | floors just under the baseline |
-| Binary judge (Sonnet) against 64 labelled traces | TPR 1.00, TNR 1.00, Cohen's kappa 1.00 | 0.85, 0.85, 0.75 |
+| Routing by the Haiku router (recorded answers) | project 100% (the same repository on two computers included), crew trade 93.1%, session 100%; p95 6.4 s | floors just under the baseline |
+| Binary judge (Sonnet) against 80 labelled traces | TPR 1.00, TNR 1.00, Cohen's kappa 1.00 | 0.85, 0.85, 0.75 |
+| A linked computer dropping off and coming back, going stale, restarting; jobs finishing at once (`test/failover.test.js`) | 9 integration tests pass | `npm test` |
 
-The transcripts are synthetic, and the judge's labels were written by the agent that built the suite; real walk transcripts and a person's review of the labels are next. The first run found 12 bugs in how noise was handled (Whisper's phantom "Thank you." after "fire the cannons", an end phrase split across two chunks, "a vast number of tests" heard as the interrupt word, and others), all now fixed. See [evals/taxonomy.md](evals/taxonomy.md).
+The transcripts are synthetic, and the judge's labels were written by the agent that built the suite; real walk transcripts and a person's review of the labels are next. The first run found 12 bugs in how noise was handled (Whisper's phantom "Thank you." after "fire the cannons", an end phrase split across two chunks, "a vast number of tests" heard as the interrupt word, and others), all now fixed. A second round of 73 stress cases found 18 more, including the three the first round left open ("fight the cannons", an order that quotes "over and out", a passer-by cutting off a report), all now fixed; one stays tracked. See [evals/taxonomy.md](evals/taxonomy.md).
 
 ```bash
 npm run eval

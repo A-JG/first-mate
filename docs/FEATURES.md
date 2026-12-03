@@ -21,6 +21,9 @@ flowchart LR
     stt["Local Whisper speech recognition<br/>with phantom-word filter: built"]:::built
     prowords["Pirate command words, end phrase,<br/>interrupt, mishearings: built"]:::built
     noise["Noise handling: phantom tails, split<br/>end phrase, doubled commands,<br/>misheard avast: built"]:::built
+    nearend["Near-miss and quoted end phrase<br/>(fight the cannons; to over and out)<br/>built; synthetic transcripts only"]:::built
+    crosstalk["Passer-by over a report: held,<br/>not cut in: built; tried on synthetic<br/>transcripts, not real passers-by"]:::built
+    speaker["Telling the operator's voice from<br/>a passer-by's: planned"]:::planned
     router["Routing to project, thread, session<br/>and crew trade (Haiku): built"]:::built
     readback["Read-back and yes or no<br/>before any agent runs: built"]:::built
     approvals["Shell commands need a spoken yes<br/>built"]:::built
@@ -36,11 +39,12 @@ flowchart LR
   subgraph Fleet["Other computers"]
     pair["Pairing with a six-digit code<br/>built"]:::built
     peers["Projects and sessions on a linked laptop<br/>simulated: two dispatchers on one PC"]:::simulated
+    failover["Reattach within 15 minutes, give up after,<br/>restart and stale handling<br/>simulated: scripted link, stand-in clock"]:::simulated
     peerproj["Maiden voyage on another computer<br/>planned"]:::planned
   end
 
   subgraph Evals["Evals and CI"]
-    dataset["107 noisy transcripts with ground truth<br/>simulated: synthetic, not recorded"]:::simulated
+    dataset["180 noisy transcripts with ground truth,<br/>73 stress cases among them<br/>simulated: synthetic, not recorded"]:::simulated
     realtx["Real transcripts from walks<br/>planned"]:::planned
     taxonomy["Failure taxonomy and baseline<br/>error analysis: built"]:::built
     detgate["Deterministic gate: commands, end phrase,<br/>safety, schema, existence, latency: built"]:::built
@@ -51,12 +55,16 @@ flowchart LR
   end
 
   mic --> stt --> prowords --> noise --> router --> readback --> approvals
+  noise --> nearend
+  stt --> crosstalk
+  speaker -.-> crosstalk
   readback --> backlog
   router --> crew --> tts
   router --> newproj
   router --> sessions
   router --> peers
   pair --> peers
+  peers --> failover
   prowords -. spans .-> trace
   router -. spans .-> trace
   dataset --> detgate
@@ -70,12 +78,16 @@ flowchart LR
 
 | Feature | Status | Where | Checked how |
 |---|---|---|---|
-| Noisy transcript dataset | simulated | `evals/dataset.jsonl` | 107 synthetic cases imitating Whisper on a walk; none recorded outdoors yet |
+| Noisy transcript dataset | simulated | `evals/dataset.jsonl` | 180 synthetic cases imitating Whisper on a walk, 73 of them stress cases (two computers, accents, queued orders, barge-in, social engineering); none recorded outdoors yet |
+| Near-miss and quoted end phrase | built | `src/prowords.js` (`nearEnd`, `quotedEnd`) | Unit tests and eval cases; synthetic transcripts only |
+| Passer-by held over a report | built | `src/radio.js` (`#offTopic`, `#holdCrosstalk`) | Unit tests and eval cases on synthetic transcripts; a passer-by using the report's own words still cuts in (`fm-168`); telling voices apart is planned |
 | Deterministic eval gate | built | `evals/run-deterministic.js` | `npm run eval:deterministic`, in CI |
-| Router accuracy on recorded answers | built | `evals/fixtures/router-replay.jsonl` | 44 live Haiku answers recorded 2026-12-01, replayed in CI |
-| Binary judge and calibration | built | `evals/judge.js`, `evals/calibrate.js` | 64 traces labelled by the agent that built it; person review planned |
+| Router accuracy on recorded answers | built | `evals/fixtures/router-replay.jsonl` | 75 live Haiku answers recorded 2026-12-01 (43 from the first round, 32 for the stress cases), replayed in CI |
+| Binary judge and calibration | built | `evals/judge.js`, `evals/calibrate.js` | 80 traces labelled by the agent that built it, recorded live with Sonnet and Haiku 2026-12-01; person review planned |
 | OpenTelemetry spans | built | `src/trace.js` | Unit test; `--trace` in CI writes them as an artifact |
 | CI eval gate | built | `.github/workflows/eval-gate.yml` | First run on the pull request that added it |
 | Linked laptop (peers) | simulated | `src/peers.js` | Two dispatchers on one PC; not on a real second computer |
+| Peer failover: reattach, give up after 15 minutes, restart, stale peer | simulated | `src/peers.js`, `test/failover.test.js` | Integration tests with a scripted link and a stand-in clock; not tried on a real dropped connection |
+| Simultaneous reports: first finished, first announced | built | `src/radio.js` (`notify`) | `test/failover.test.js` |
 | Earbud button as Avast | built | Android app | Not tried on real earbuds |
 | A walk on mobile data with earbuds | planned | | |
