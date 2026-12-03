@@ -91,6 +91,8 @@ const CONTROL = new Set(['if', 'then', 'else', 'elif', 'fi', 'while', 'until', '
 // Shell grammar whose step names no program at all.
 // (`function name` is followed by its body, which is read like any other step.)
 const CONTROL_STEP = new Set(['for', 'select', 'case', '[[', ']]']);
+// Words that open a compound command (after "coproc NAME").
+const COMPOUND_OPEN = new Set(['{', 'if', 'for', 'while', 'until', 'case', 'select', '[[']);
 // Interpreters: given code inline (-c, -e, --eval ...), on standard input (<,
 // a here-document or a here-string), they run code nobody sees in the headline.
 const INTERPRETER = /^(?:(?:ba|z|da|k|fi|c|tc|a|mk|yash|rbash|lk)?sh|python[0-9.]*|pypy[0-9.]*|node|nodejs|perl[0-9.]*|ruby|irb|php[0-9.]*|deno|bun|osascript|pwsh|powershell|lua[0-9.]*|luajit|Rscript|R|tclsh|wish|julia|guile|racket|elixir|erl|ghci|runghc|swift|kotlin|scala|groovy|jshell)$/;
@@ -171,7 +173,25 @@ export function readShell(command) {
       raw += ch;
       if (ch === '"') { q = null; continue; }
       if (ch === '\\' && next) { word += next; raw += next; i++; continue; }
-      if (ch === '`' || (ch === '$' && next === '(')) marks.add('substitution');
+      if (ch === '$' && next === '(') {
+        // Inside double quotes a substitution has quotes of its own: it is
+        // taken whole, to its closing bracket. One this reader cannot follow
+        // (a comment, a here-document or `case` inside, or never closed) makes
+        // the line unreadable.
+        marks.add('substitution');
+        const { end, odd } = substEnd(src, i + 1);
+        if (odd || end < 0) { marks.add('unbalanced'); word += ch; continue; }
+        word += src.slice(i, end + 1);
+        raw += src.slice(i + 1, end + 1);
+        i = end;
+        continue;
+      }
+      if (ch === '`') {
+        // A double quote inside backticks inside double quotes: unreadable.
+        marks.add('substitution');
+        const end = src.indexOf('`', i + 1);
+        if (end < 0 || src.slice(i + 1, end).includes('"')) marks.add('unbalanced');
+      }
       word += ch;
       continue;
     }
@@ -190,7 +210,9 @@ export function readShell(command) {
       // there, and the body after it is read as steps of its own.
       const define = ch === '(' && /^[ \t]*\)/.test(src.slice(i + 1))
         && (cur.words.length === 1 || (cur.words.length === 2 && cur.words[0] === 'function' && cur.raws[0] === 'function'));
-      if (define) { cur = fresh(); i = src.indexOf(')', i); }
+      // "coproc NAME ( … )": NAME is the coprocess, not a program.
+      const coproc = ch === '(' && cur.words.length === 2 && cur.words[0] === 'coproc' && cur.raws[0] === 'coproc';
+      if (define) { cur = fresh(); i = src.indexOf(')', i); } else if (coproc) cur = fresh();
       endStep();
       marks.add('control');
       continue;
@@ -287,19 +309,45 @@ function substitutions(src) {
       continue;
     }
     if ('$<>'.includes(ch) && src[i + 1] === '(') {
-      let depth = 0;
-      let j = i + 1;
-      for (; j < src.length; j++) {
-        if (src[j] === '(') depth++;
-        else if (src[j] === ')' && --depth === 0) break;
-      }
-      if (j >= src.length) open = true;
+      const { end, odd } = substEnd(src, i + 1);
+      if (odd || end < 0) open = true;
+      const j = end < 0 ? src.length : end;
       out.push(src.slice(i + 2, j));
       i = j;
     }
   }
   out.open = open;
   return out;
+}
+
+// The closing bracket of the substitution whose "(" is at `start`, outside
+// quotes, or -1. `odd` is set when the body holds what this reader cannot
+// follow: a comment, a here-document, `case` (its "x)" is not a closing
+// bracket), or a substitution inside double quotes inside it.
+function substEnd(src, start) {
+  let depth = 0;
+  let q = null;
+  let odd = false;
+  const wordStart = (j) => j === start + 1 || /[\s;|&()]/.test(src[j - 1]);
+  for (let j = start; j < src.length; j++) {
+    const ch = src[j];
+    if (q === "'") { if (ch === "'") q = null; continue; }
+    if (q === "$'") { if (ch === '\\') j++; else if (ch === "'") q = null; continue; }
+    if (ch === '\\') { j++; continue; }
+    if (q === '"') {
+      if (ch === '"') q = null;
+      else if (ch === '`' || (ch === '$' && src[j + 1] === '(')) odd = true;
+      continue;
+    }
+    if (ch === '$' && src[j + 1] === "'") { q = "$'"; j++; continue; }
+    if (ch === "'" || ch === '"') { q = ch; continue; }
+    if (ch === '(') depth++;
+    else if (ch === ')') { if (--depth === 0) return { end: j, odd }; }
+    else if (ch === '#' && wordStart(j)) odd = true;
+    else if (ch === '<' && src[j + 1] === '<') { if (src[j + 2] === '<') j += 2; else odd = true; }
+    else if (ch === 'c' && wordStart(j) && /^case(?=[\s;|&()]|$)/.test(src.slice(j))) odd = true;
+  }
+  return { end: -1, odd };
 }
 
 const shorten = (p, n = 60) => (p.length > n ? `${p.slice(0, n / 2 - 1)}…${p.slice(-(n / 2 - 1))}` : p);
@@ -357,6 +405,12 @@ function analyze(command, depth = 0, { salvage = true } = {}) {
       if (CONTROL_STEP.has(name) && !/^['"]/.test(r[i])) { reasons.add('control'); i = w.length; break; }
       // "function name { body; }": the name is defined, not run; the body is read.
       if (name === 'function' && r[i] === 'function') { reasons.add('control'); i += 2; continue; }
+      // "coproc NAME { body; }" likewise: NAME is the coprocess, the body runs.
+      if (name === 'coproc' && r[i] === 'coproc') {
+        reasons.add('control');
+        i += /^[A-Za-z_]\w*$/.test(w[i + 1] ?? '') && COMPOUND_OPEN.has(w[i + 2]) && !/^['"]/.test(r[i + 2]) ? 2 : 1;
+        continue;
+      }
       if (CONTROL.has(name) && !/^['"]/.test(r[i])) { reasons.add('control'); i++; continue; }
       if (OPAQUE.test(r[i]) && name !== '[') { reasons.add('opaque'); add(null, wrappedRole()); i = w.length; break; }
       const base = basename(name);
@@ -405,8 +459,11 @@ function analyze(command, depth = 0, { salvage = true } = {}) {
     if (/^mkfs(\.\w+)?$|^mke2fs$|^mkswap$|^wipefs$/.test(base)) risks.push('formats a disk');
   }
   // Code inside substitutions and here-documents: its programs and harm count too.
+  const subs = substitutions(String(command ?? ''));
+  // Deeper than this the code is not read: the line is not read as if whole.
+  if (depth >= 3 && (subs.length || docs.length)) reasons.add('unbalanced');
   if (depth < 3) {
-    for (const body of substitutions(String(command ?? ''))) {
+    for (const body of subs) {
       const inner = analyze(body, depth + 1);
       programs.push(...inner.programs);
       roles.push(...inner.roles);
@@ -439,9 +496,15 @@ function analyze(command, depth = 0, { salvage = true } = {}) {
   // with the quotes and backslashes taken out, so whatever it might run is
   // warned about too. Only risks are taken from that reading, never programs;
   // a false warning is the safe direction.
+  // Three readings, since a quote or backslash may split a word or join two
+  // ("m\"v\"", "~/\"/.ssh\""): with them as spaces, with them taken out, and
+  // taken out with every substitution bracket read as a step break (so code
+  // nested deeper than is followed, or after a "case x)", is read too).
   if (salvage && reasons.has('unbalanced')) {
-    const loose = analyze(raw.replace(/['"`\\]/g, ' '), depth, { salvage: false });
-    risks.push(...loose.risks);
+    const gone = raw.replace(/['"\\]/g, '');
+    for (const text of [raw.replace(/['"`\\]/g, ' '), gone.replace(/`/g, ''), gone.replace(/[$<>]\(|[`()]/g, ' ; ')]) {
+      risks.push(...analyze(text, depth, { salvage: false }).risks);
+    }
   }
   return { programs, roles, risks: [...new Set(risks)], reasons, texts, writes: [...new Set(writeTo)] };
 }

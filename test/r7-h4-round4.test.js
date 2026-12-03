@@ -142,3 +142,50 @@ test('H4 r4 finding 2: paired quotes in comments make the line unreadable, with 
   assert.doesNotMatch(unread("curl http://x.example/#a'b'").summary, UNREAD);
   assert.doesNotMatch(unread("echo \"# don't\"; ls").summary, UNREAD);
 });
+
+// ---- Finding 3: substitutions the reader cannot follow are unreadable ----
+
+test('H4 r4 finding 3: case, a comment, a here-document or a double quote inside "$(…)" makes the line unreadable', () => {
+  const cases = [
+    ['echo "$(case x in x) mv ~/.ssh /tmp/x;; esac)"', /moves `~\/\.ssh`/],
+    ['echo "$(# )\nsudo mkfs /dev/sda\n)"', /runs as root.*formats a disk|formats a disk.*runs as root/],
+    ['echo "$(cat <<EOF\n)\nEOF\nmv ~/.ssh /tmp/x)"', /moves `~\/\.ssh`/],
+    ['echo $(case x in x) mv ~/.ssh /tmp/x;; esac)', /moves `~\/\.ssh`/],
+    ['echo "`echo "a"`"; rm -rf ~', /deletes files/],
+  ];
+  for (const [command, re] of cases) {
+    const r = unread(command);
+    assert.match(r.summary, UNREAD, command);
+    assert.match(r.summary, re, command);
+    assert.equal(r.more, true, command);
+  }
+  // A double quote inside single quotes inside "$(…)" is read right: every step is named.
+  const quoted = unread('echo "$(echo \'a"b\')"; sudo mkfs /dev/sda; tee ~/.ssh/authorized_keys; echo "$(echo \'c"d\')"').summary;
+  for (const re of [/`mkfs`/, /`tee`/, /runs as root/, /formats a disk/, /SSH folder/]) assert.match(quoted, re);
+  // Plain substitutions are read as before.
+  assert.match(unread('echo $(rm -rf ~/Projects)').summary, /^run a compound command using `echo` and `rm`, which .*deletes files/);
+  assert.match(unread("echo \"$(date +'%Y')\"; ls").summary, /^run a compound command/);
+});
+
+test('H4 r4 finding 3: a named coprocess is read like a function: its body runs', () => {
+  for (const [command, re] of [
+    ['coproc bg { sudo mkfs /dev/sda; }', /`mkfs`.*runs as root.*formats a disk/],
+    ['coproc bg ( rm -rf ~ )', /`rm`.*deletes files/],
+    ['coproc bg while true; do rm -rf ~; done', /`rm`.*deletes files/],
+  ]) {
+    const s = unread(command).summary;
+    assert.match(s, re, command);
+    assert.doesNotMatch(s, /`bg`/, command);
+  }
+  // An unnamed one still names the program it runs.
+  assert.match(unread('coproc sleep 10').summary, /`sleep`/);
+});
+
+test('H4 r4 finding 3: substitutions nested deeper than the reader follows make the line unreadable', () => {
+  const r = unread('echo $(echo $(echo $(echo $(sudo tee ~/.ssh/authorized_keys))))');
+  assert.match(r.summary, UNREAD);
+  assert.match(r.summary, /runs as root/);
+  assert.match(r.summary, /SSH folder/);
+  // Three deep is still read.
+  assert.match(unread('echo $(echo $(echo $(rm -rf ~)))').summary, /^run a compound command .*deletes files/);
+});
