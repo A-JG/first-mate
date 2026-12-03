@@ -43,30 +43,63 @@ function commandFor(norm, pack) {
   return null;
 }
 
-// parse("add a test for login, over and out") ->
-//   { ended: true, body: "add a test for login", intent: null }
-// parse("go ahead") -> { ended: false, body: "go ahead", intent: "next" }
-// A plain "over" does not end anything; it may be part of the instruction.
-export function parse(text, pack) {
+// Whisper invents a few words on breath and wind noise after the speaker has
+// stopped. The speech worker drops an utterance made only of these
+// (PHANTOMS in stt/worker.py); one trailing after an end phrase or a command
+// is dropped here, so "Aye aye. Thank you." is still a yes.
+export const PHANTOM_TAILS = ['thank you very much', 'thank you for watching', 'thanks for watching', 'thank you', 'thanks', 'bye bye', 'bye', 'you'];
+
+// "aye aye aye aye" -> "aye aye": recognisers repeat a short phrase heard twice.
+function collapse(norm) {
+  const w = norm.split(' ');
+  for (let k = 1; k <= w.length / 2; k++) {
+    if (w.length % k) continue;
+    const unit = w.slice(0, k).join(' ');
+    let same = true;
+    for (let i = k; i < w.length && same; i += k) same = w.slice(i, i + k).join(' ') === unit;
+    if (same) return unit;
+  }
+  return norm;
+}
+
+function parseOnce(text, pack) {
   const norm = normalize(text, pack);
   let ended = false;
   let body = text.trim();
   let bodyNorm = norm;
 
-  for (const t of pack.terminators) {
-    if (norm === t || norm.endsWith(` ${t}`)) {
-      ended = true;
-      bodyNorm = norm.slice(0, norm.length - t.length).trim();
-      body = stripSuffix(body, t, pack);
-      break;
-    }
+  // A stuttered end phrase ("fire the cannons, fire the cannons") is stripped whole.
+  for (let round = 0; round < 4; round += 1) {
+    const t = pack.terminators.find((x) => bodyNorm === x || bodyNorm.endsWith(` ${x}`));
+    if (!t) break;
+    ended = true;
+    const next = stripSuffix(body, t, pack);
+    if (next === body) { bodyNorm = bodyNorm.slice(0, bodyNorm.length - t.length).trim(); break; }
+    body = next;
+    bodyNorm = normalize(body, pack);
   }
   // A command may carry a courtesy word: "affirmative, over".
   let cmd = bodyNorm;
   for (const c of pack.courtesy ?? []) {
     if (cmd.endsWith(` ${c}`)) cmd = cmd.slice(0, -c.length).trim();
   }
-  return { ended, body, intent: commandFor(cmd, pack) };
+  return { ended, body, intent: commandFor(cmd, pack) ?? commandFor(collapse(cmd), pack) };
+}
+
+// parse("add a test for login, over and out") ->
+//   { ended: true, body: "add a test for login", intent: null }
+// parse("go ahead") -> { ended: false, body: "go ahead", intent: "next" }
+// A plain "over" does not end anything; it may be part of the instruction.
+export function parse(text, pack) {
+  const p = parseOnce(text, pack);
+  if (p.ended || p.intent) return p;
+  const norm = normalize(text, pack);
+  for (const tail of PHANTOM_TAILS) {
+    if (!norm.endsWith(` ${tail}`)) continue;
+    const q = parseOnce(stripSuffix(text, tail, pack), pack);
+    if (q.ended || q.intent) return q;
+  }
+  return p;
 }
 
 // Who a finished transmission is for.

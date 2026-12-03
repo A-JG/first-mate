@@ -13,7 +13,14 @@
     "pair": "node scripts/pair.mjs",
     "peer": "node scripts/peer.mjs",
     "service:install": "scripts/install-service.sh",
-    "service:remove": "scripts/install-service.sh --remove"
+    "service:remove": "scripts/install-service.sh --remove",
+    "eval": "node evals/run-deterministic.js && node evals/calibrate.js && node evals/scorecard.js",
+    "eval:deterministic": "node evals/run-deterministic.js",
+    "eval:record": "node evals/run-deterministic.js --record",
+    "eval:calibrate": "node evals/calibrate.js",
+    "eval:calibrate:live": "node evals/calibrate.js --live",
+    "eval:calibrate:record": "node evals/calibrate.js --record",
+    "eval:scorecard": "node evals/scorecard.js"
   },
   "dependencies": {
     "ws": "^8.18.0"

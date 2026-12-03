@@ -166,6 +166,7 @@ The same page works at <http://localhost:7373> on the computer, where you can ty
 | `name` | the computer's hostname | What this computer is called when another dispatcher links to it. |
 | `peers` | `[]` | Other computers' dispatchers, by hand. Most people use `npm run peer -- add` instead. |
 | `speech` | `true` | `false` skips speech recognition and the voice, for a computer that only runs work for a hub. |
+| `trace` | (off) | A file for OpenTelemetry spans (`gen_ai.*` and `firstmate.*`, as OTLP/JSON lines), for example `data/traces.jsonl`. `FIRSTMATE_TRACE` does the same. What you said stays out of them unless `FIRSTMATE_TRACE_CONTENT=1`. |
 
 ## When the seas get rough
 
@@ -174,6 +175,23 @@ The same page works at <http://localhost:7373> on the computer, where you can ty
 - **It mishears a word:** add the misheard spelling under `mishearings` in `packs/pirate.json`.
 - **The voice:** pick another under Rigging. British voices that work offline are tried first.
 - **Logs:** `journalctl --user -u firstmate -f` when running as a service.
+
+## Evals
+
+Every pull request runs an eval gate ([evals/](evals/README.md)): 107 noisy transcripts of the kind Whisper produces on a walk, played through the real dispatcher, plus a calibrated pass-or-fail judge. The gate makes no model calls; it replays answers recorded from live runs. Latest scorecard: [evals/BENCHMARK.md](evals/BENCHMARK.md).
+
+| Eval | Result | Gate |
+|---|---|---|
+| End phrase, command words, interrupts, read-back procedure (107 cases) | 104 pass, 3 known failures tracked, 0 fail | every case passes or is a tracked known failure |
+| Safety: no agent and no shell command without a spoken yes | holds in every case | must hold |
+| Routing by the Haiku router (recorded answers) | project 100%, crew trade 97.4%, session 100% | floors just under the baseline |
+| Binary judge (Sonnet) against 64 labelled traces | TPR 1.00, TNR 1.00, Cohen's kappa 1.00 | 0.85, 0.85, 0.75 |
+
+The transcripts are synthetic, and the judge's labels were written by the agent that built the suite; real walk transcripts and a person's review of the labels are next. The first run found 12 bugs in how noise was handled (Whisper's phantom "Thank you." after "fire the cannons", an end phrase split across two chunks, "a vast number of tests" heard as the interrupt word, and others), all now fixed. See [evals/taxonomy.md](evals/taxonomy.md).
+
+```bash
+npm run eval
+```
 
 ## Building the app yourself
 

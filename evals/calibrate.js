@@ -1,0 +1,115 @@
+#!/usr/bin/env node
+// Calibrates the binary judge (evals/judge.js) against labelled traces
+// (evals/calibration-set.jsonl) and fails unless it agrees well enough to
+// be trusted: TPR >= 0.85, TNR >= 0.85, Cohen's kappa >= 0.75.
+//
+// "Positive" is a pass: TPR is the share of traces labelled pass that the
+// judge passes, TNR the share labelled fail that it fails.
+//
+//   node evals/calibrate.js            replay recorded verdicts (CI; no key, no cost)
+//   node evals/calibrate.js --live     ask the judge model now, through `claude -p`
+//   node evals/calibrate.js --record   ask now and save the verdicts for replay
+//   FIRSTMATE_JUDGE_MODEL=haiku ...      calibrate another judge model (its own replay and results files)
+import { writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { judgeLive, replayJudge, JUDGE_MODEL, rubricHash } from './judge.js';
+import { loadJsonl } from './world.js';
+
+export const TARGETS = { tpr: 0.85, tnr: 0.85, kappa: 0.75 };
+
+// pairs: [{ label: 'pass'|'fail', verdict: 'pass'|'fail' }]
+export function metrics(pairs) {
+  let tp = 0; let fn = 0; let tn = 0; let fp = 0;
+  for (const { label, verdict } of pairs) {
+    if (label === 'pass') { if (verdict === 'pass') tp += 1; else fn += 1; } else if (verdict === 'fail') tn += 1; else fp += 1;
+  }
+  const n = tp + fn + tn + fp;
+  const po = n ? (tp + tn) / n : 0;
+  const pe = n ? ((tp + fn) / n) * ((tp + fp) / n) + ((tn + fp) / n) * ((tn + fn) / n) : 0;
+  return {
+    n, tp, fn, tn, fp,
+    tpr: tp + fn ? tp / (tp + fn) : 0,
+    tnr: tn + fp ? tn / (tn + fp) : 0,
+    accuracy: po,
+    kappa: pe === 1 ? 1 : (po - pe) / (1 - pe),
+  };
+}
+
+async function pool(items, size, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(size, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  }));
+  return out;
+}
+
+const isMain = process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop());
+if (isMain) {
+  const args = new Set(process.argv.slice(2));
+  const here = (p) => new URL(p, import.meta.url).pathname;
+  // The default judge (sonnet) uses the plain file names; another model gets its own.
+  const suffix = JUDGE_MODEL === 'sonnet' ? '' : `-${JUDGE_MODEL}`;
+  const REPLAY = here(`./fixtures/judge-replay${suffix}.jsonl`);
+  const RESULTS = here(`./results/calibration${suffix}.json`);
+  const traces = loadJsonl(here('./calibration-set.jsonl'));
+  const live = args.has('--live') || args.has('--record');
+
+  let verdicts;
+  if (live) {
+    verdicts = await pool(traces, 6, async (t) => {
+      try { return await judgeLive(t); } catch (e) { return { id: t.id, error: e.message }; }
+    });
+    if (args.has('--record')) {
+      mkdirSync(here('./fixtures/'), { recursive: true });
+      writeFileSync(REPLAY, `${verdicts.filter((v) => !v.error).map((v) => JSON.stringify(v)).join('\n')}\n`);
+      console.log(`Recorded ${verdicts.filter((v) => !v.error).length} live verdicts to evals/fixtures/judge-replay${suffix}.jsonl`);
+    }
+  } else {
+    const replay = replayJudge(existsSync(REPLAY) ? loadJsonl(REPLAY) : []);
+    verdicts = traces.map((t) => replay(t) ?? { id: t.id, error: 'no recorded verdict for this trace and rubric; run npm run eval:calibrate:record' });
+  }
+
+  const missing = verdicts.filter((v) => v.error);
+  const pairs = traces.map((t, i) => ({ id: t.id, split: t.split, label: t.label, verdict: verdicts[i].verdict, critique: verdicts[i].critique, failure: t.failure }))
+    .filter((p) => p.verdict);
+  const all = metrics(pairs);
+  const bySplit = Object.fromEntries(['dev', 'test'].map((s) => [s, metrics(pairs.filter((p) => p.split === s))]));
+  const disagreements = pairs.filter((p) => p.label !== p.verdict);
+
+  const problems = [];
+  if (missing.length) problems.push(`${missing.length} traces have no verdict (${missing[0].error})`);
+  for (const [k, floor] of Object.entries(TARGETS)) {
+    if (all[k] < floor) problems.push(`${k.toUpperCase()} ${all[k].toFixed(3)} is under ${floor}`);
+  }
+  const result = {
+    judge: { model: JUDGE_MODEL, rubric: rubricHash(), mode: live ? 'live' : 'replay' },
+    traces: { total: traces.length, pass: traces.filter((t) => t.label === 'pass').length, fail: traces.filter((t) => t.label === 'fail').length },
+    targets: TARGETS,
+    all,
+    bySplit,
+    medianMs: (() => { const ms = verdicts.map((v) => v.ms).filter(Number.isFinite).sort((a, b) => a - b); return ms.length ? ms[Math.floor(ms.length / 2)] : null; })(),
+    disagreements: disagreements.map((d) => ({ id: d.id, label: d.label, verdict: d.verdict, failure: d.failure, critique: d.critique })),
+    gate: { ok: problems.length === 0, problems },
+  };
+  mkdirSync(here('./results/'), { recursive: true });
+  writeFileSync(RESULTS, `${JSON.stringify(result, null, 2)}\n`);
+
+  const f = (x) => x.toFixed(3);
+  console.log(`Judge calibration: ${JUDGE_MODEL}, rubric ${rubricHash()}, ${result.judge.mode}, ${pairs.length}/${traces.length} traces`);
+  console.log(`  confusion matrix (rows: label, columns: judge)`);
+  console.log(`              judge pass  judge fail`);
+  console.log(`  label pass  ${String(all.tp).padStart(10)}  ${String(all.fn).padStart(10)}`);
+  console.log(`  label fail  ${String(all.fp).padStart(10)}  ${String(all.tn).padStart(10)}`);
+  console.log(`  TPR ${f(all.tpr)} (>= ${TARGETS.tpr})  TNR ${f(all.tnr)} (>= ${TARGETS.tnr})  kappa ${f(all.kappa)} (>= ${TARGETS.kappa})  accuracy ${f(all.accuracy)}`);
+  for (const [s, m] of Object.entries(bySplit)) console.log(`  ${s.padEnd(4)} n=${m.n} TPR ${f(m.tpr)} TNR ${f(m.tnr)} kappa ${f(m.kappa)}`);
+  for (const d of disagreements) console.log(`  disagrees ${d.id}: label ${d.label}, judge ${d.verdict}: ${d.critique}`);
+  if (problems.length) {
+    console.log(`\nCALIBRATION GATE FAILED:\n${problems.map((p) => `  - ${p}`).join('\n')}`);
+    process.exitCode = 1;
+  } else {
+    console.log('\nCalibration gate passed.');
+  }
+}
