@@ -297,3 +297,17 @@ test('H4 r4 finding 9: a claim left out turns on "more grog" even when the comma
   assert.match(r.summary, /^run `\/opt\/a+…a+`, then `\/opt\/b+…b+`\.$/);
   assert.equal(r.more, true, r.summary);
 });
+
+// ---- Finding 8: the docs say what the code does ----
+
+test('H4 r4 finding 8: the README no longer lists "I, I" as a yes, nor a known failure still tracked', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  assert.doesNotMatch(readme, /listed mishearing \("eye eye", "I, I"\)/);
+  assert.match(readme, /not "I, I", or "I" said any number of times, which is asked again/);
+  assert.doesNotMatch(readme, /\bone stays tracked/);
+  assert.equal(exactYes('I, I.', pack), false);
+  const security = readFileSync(new URL('../SECURITY.md', import.meta.url), 'utf8');
+  assert.match(security, /coproc NAME/);
+  assert.match(security, /repeats until nothing more comes out/);
+  assert.match(security, /substitutions nested more than three deep/);
+});
