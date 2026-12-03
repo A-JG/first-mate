@@ -503,8 +503,7 @@ describe('PO Rulings R9 & R9b (H4-r3) — Agent Description Never Costs a Fact, 
       },
     ];
 
-    const WARNING_RE =
-      /\b(compound|unbalanced|unclosed|quote[ds]?|hidden|can['’]t\s+name|cannot|couldn['’]t|parse|incomplete|malformed|delet\w*|moves?|\brm\b|\bmv\b)\b/i;
+    const UNREADABLE_RE = /run a command I can['’]t read in full/i;
 
     for (const { label, cmd, benign, plainPrefixOnlyRe } of cases) {
       const shellRes = shellOf(cmd);
@@ -522,8 +521,8 @@ describe('PO Rulings R9 & R9b (H4-r3) — Agent Description Never Costs a Fact, 
       );
       assert.match(
         shellRes.summary,
-        WARNING_RE,
-        `[${label}] Expected warning signal for unbalanced quotes, got: "${shellRes.summary}"`,
+        UNREADABLE_RE,
+        `[${label}] Expected "run a command I can't read in full" for unbalanced quotes, got: "${shellRes.summary}"`,
       );
       assertCompoundMoreGrog(shellRes, label);
       assert.ok(shellRes.summary.length <= 220, `[${label}] Exceeded 220 chars: "${shellRes.summary}"`);
