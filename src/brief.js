@@ -324,7 +324,7 @@ function wrapped(base, w, i) {
 }
 
 // Reads a command: the programs it runs, in order, and what it can harm.
-function analyze(command, depth = 0) {
+function analyze(command, depth = 0, { salvage = true } = {}) {
   const { steps, marks, writes, docs } = readShell(command);
   const reasons = new Set(marks);
   const programs = []; // a name, or null for one that cannot be named
@@ -426,6 +426,15 @@ function analyze(command, depth = 0) {
   if (/\b(kubectl|oc)\b[^\n]*\s(delete|drain)\b|\bhelm\b[^\n]*\s(delete|uninstall)\b|\b(terraform|tofu)\b[^\n]*\s(destroy|-destroy)\b/.test(text)) risks.push('deletes cluster or cloud resources');
   if (reasons.has('environment') && !reasons.has('wrapper')) risks.push('changes its environment first');
   if (['inline', 'eval', 'substitution', 'heredoc', 'herestring'].some((x) => reasons.has(x))) risks.unshift('runs code hidden inside it');
+  // A line whose quotes or substitutions are never closed: the quoting can hide
+  // the rest of it ("echo 'hi; mv ~/.ssh /tmp/x"). Every risk check also reads it
+  // with the quotes and backslashes taken out, so whatever it might run is
+  // warned about too. Only risks are taken from that reading, never programs;
+  // a false warning is the safe direction.
+  if (salvage && reasons.has('unbalanced')) {
+    const loose = analyze(raw.replace(/['"`\\]/g, ' '), depth, { salvage: false });
+    risks.push(...loose.risks);
+  }
   return { programs, roles, risks: [...new Set(risks)], reasons, texts, writes: [...new Set(writeTo)] };
 }
 
@@ -463,7 +472,11 @@ function render(a, { count = false, brief = false } = {}) {
     : (named.length ? ` using ${list(named.map(said))}` : '');
   // Quotes or a substitution never closed: what was found is not the whole of
   // it, so no part of it is named as if it were.
-  if (a.reasons.has('unbalanced')) return `run a command I can't read in full${which}.`;
+  // Every risk found is said, up to three, then "and more".
+  if (a.reasons.has('unbalanced')) {
+    const said3 = risks.length > 3 ? `, which ${risks.slice(0, 3).join(', ')} and more` : which;
+    return `run a command I can't read in full${said3}.`;
+  }
   if (a.reasons.has('opaque')) return `run a command whose program I can't name${names.replace(/^ using/, ', along with').replace(/^ of/, ', one of')}${which}.`;
   if (!total) return `run a compound command with no program${which}.`;
   return `run a compound command${names}${which}.`;
