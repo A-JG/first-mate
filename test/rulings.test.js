@@ -751,3 +751,25 @@ test('CPO 2026-12-03 ruling 3: "i i" is not a mishearing of "aye aye"; approval 
   // The other listed mishearings still count.
   for (const u of ['Eye eye.', 'Ay ay.']) assert.equal(exactYes(u, pack), true, u);
 });
+
+test('CPO 2026-12-03 ruling 4: missed wrappers and Unicode confusables are planned slices; the boundary is read-back plus one yes per command', () => {
+  const features = readFileSync(new URL('../docs/FEATURES.md', import.meta.url), 'utf8');
+  const security = readFileSync(new URL('../SECURITY.md', import.meta.url), 'utf8');
+  const row = (re) => features.split('\n').find((l) => l.startsWith('|') && re.test(l));
+  const wrappers = row(/pkexec/);
+  const confusables = row(/small capitals/);
+  for (const [name, r] of [['wrappers', wrappers], ['confusables', confusables]]) {
+    assert.ok(r, `FEATURES.md has a row for ${name}`);
+    assert.equal(r.split(/(?<!\\)\|/)[2].trim(), 'planned', `${name} is marked planned, not built`);
+  }
+  for (const w of ['pkexec', 'nsenter', 'wget -O', 'python']) assert.ok(wrappers.includes(w), w);
+  assert.match(features, /\["Approvals: catch the wrappers[^\]]*planned"\]:::planned/);
+  assert.match(features, /\["Approvals: fold look-alike letters[^\]]*planned"\]:::planned/);
+  assert.match(security, /The boundary for commands is the read-back plus one yes per command\./);
+  // What the docs say happens today is what happens (R13: no claim beyond what is built).
+  assert.equal(describeRequest('Bash', { command: 'pkexec rm -rf /' }).summary, 'run `pkexec`, which deletes files.');
+  assert.equal(describeRequest('Bash', { command: 'nsenter -t 1 -m sh' }).summary, 'run `nsenter`.');
+  // Every command still needs its own read-back and yes: no standing approval.
+  const config = JSON.parse(readFileSync(new URL('../config.json', import.meta.url), 'utf8'));
+  assert.deepEqual(config.allowedTools ?? [], []);
+});
