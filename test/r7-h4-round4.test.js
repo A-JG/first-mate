@@ -239,6 +239,8 @@ test('H4 r4 finding 6: an unreadable line warns about a step whose name a quote 
   assert.match(unread('echo \'hi; m"v" ~/.ssh /tmp/x').summary, /moves `~\/\.ssh`/);
   assert.match(unread("echo 'hi; m\\v ~/.ssh /tmp/x").summary, /moves `~\/\.ssh`/);
   assert.match(unread('echo \'hi; tee ~/"/.ssh/authorized_keys"').summary, /SSH folder/);
+  // The joined reading's risks are said first: the split pieces do not push it past the three said.
+  assert.match(unread('echo \'hi; tee ~/.s"s"h/authorized_keys').summary, /SSH folder/);
 });
 
 // ---- Finding 7: "I" repeated is never a yes ----
