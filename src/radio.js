@@ -277,12 +277,18 @@ export class Radio {
     return this.lines.some((l) => l.id > this.doneUpTo && !l.overlap && now - l.t < STALE_MS);
   }
 
+  // Where playback was cut: the line on the air, or the first one still to
+  // play. A line nobody reported on for STALE_MS is not on the air any more.
+  // While a read-back waits for its answer, no backlog item is picked up from
+  // an older line: "aye aye" after the cut answers the read-back, never an
+  // approval the operator did not just hear.
   #cutPoint() {
-    const pending = this.lines.filter((l) => l.id > this.doneUpTo);
+    const now = Date.now();
+    const pending = this.lines.filter((l) => l.id > this.doneUpTo && now - l.t < STALE_MS);
     if (!pending.length) return null;
-    const onAir = this.onAir ? this.lines.find((l) => l.id === this.onAir.id) : null;
+    const onAir = this.onAir ? pending.find((l) => l.id === this.onAir.id) ?? null : null;
     if (onAir?.itemId) return { line: onAir, at: this.onAir.at };
-    const itemLine = pending.find((l) => l.itemId);
+    const itemLine = this.mode === 'confirming' ? null : pending.find((l) => l.itemId);
     if (itemLine) return { line: itemLine, at: 0 };
     return { line: onAir ?? pending[0], at: onAir ? this.onAir.at : 0 };
   }
@@ -543,7 +549,9 @@ export class Radio {
     this.doneUpTo = this.seq;
     this.onAir = null;
     const item = cut?.line.itemId && this.store.queue.find((i) => i.id === cut.line.itemId);
-    if (item) {
+    // A read-back waiting for its answer stays the thing waiting: cutting in
+    // never switches the radio to a backlog item behind the operator's back.
+    if (item && this.mode !== 'confirming') {
       // A resumed line carries a "back to ..." prefix; remember the report text under it.
       const { body } = cut.line;
       const line = body ? { ...cut.line, rich: body.rich, text: body.rich.replace(/`/g, '') } : cut.line;

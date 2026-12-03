@@ -1,0 +1,116 @@
+// H4 round 4 (2026-12-03), fix round 7: each finding tested with the failing
+// inputs from the review. Utterances reach the radio the way src/server.js does
+// for a recognised one: radio.hear(text, { voice: true, overlapped }).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { Store } from '../src/store.js';
+import { Agents } from '../src/agents.js';
+import { Radio } from '../src/radio.js';
+import { parse, scrub, exactYes } from '../src/prowords.js';
+import { describeRequest, describeShell, claim, extractBrief } from '../src/brief.js';
+
+const pack = JSON.parse(readFileSync(new URL('../packs/pirate.json', import.meta.url), 'utf8'));
+const PROJECTS = [{ name: 'harbor', cwd: '/p/harbor', spoken: 'harbor' }];
+
+function net() {
+  const said = [];
+  const events = [];
+  const turns = [];
+  const approvals = [];
+  const store = new Store({ callsigns: pack.callsigns, crew: pack.crew });
+  let radio;
+  const agents = new Agents({
+    store,
+    onItem: (item) => radio.notify(item),
+    runTurn: ({ thread, prompt }) => new Promise((resolve) => {
+      turns.push({ thread, prompt, finish: (text) => resolve({ ok: true, text }) });
+    }),
+  });
+  radio = new Radio({
+    store, agents, pack, config: { vary: false },
+    projects: () => PROJECTS,
+    route: async ({ text }) => ({ project: PROJECTS[0], callsign: null, title: 'task', instruction: text, readback: 'Readback.' }),
+    out: (e) => { events.push(e); if (e.type === 'say') said.push(e.text); },
+  });
+  const settle = async () => { await new Promise((r) => setImmediate(r)); await radio.chain; };
+  const hear = async (text, opts) => { await radio.hear(text, opts); await settle(); };
+  const thread = store.createThread({ project: 'harbor', cwd: '/p/harbor', title: 'work', role: 'fix' });
+  const ask = (command, description) => {
+    agents.requestApproval({ threadId: thread.id, toolName: 'Bash', input: { command, description } }).then((a) => approvals.push(a));
+    return settle();
+  };
+  const report = (headline, extra = {}) => store.enqueue({ kind: 'report', threadId: thread.id, brief: { headline, details: [], ask: null, ...extra } });
+  return { radio, store, agents, said, events, turns, approvals, settle, hear, thread, ask, report, last: () => said.at(-1) };
+}
+
+const voiced = { voice: true, overlapped: true };
+
+// ---- R8 ----
+
+
+// ---- Finding 1: avast during a read-back never switches to a queued approval ----
+
+// Date.now moved forward by `ms` for everything after the call.
+function later(ms) {
+  const real = Date.now;
+  Date.now = () => real() + ms;
+  return () => { Date.now = real; };
+}
+
+test('H4 r4 finding 1: avast over a read-back, with an unreported approval line long past, keeps the read-back', async () => {
+  const n = net();
+  n.radio.setSpeakers(1);
+  await n.ask('rm -rf ~', 'Clean up');
+  await n.hear('parley');
+  assert.equal(n.radio.mode, 'briefing');
+  // The approval line's playback is never reported; 45 s pass.
+  const restore = later(46000);
+  try {
+    assert.equal(n.radio.speaking(), false);
+    await n.hear('Set sail, in harbor check logs, fire the cannons.', { voice: true });
+    assert.equal(n.radio.mode, 'confirming');
+    await n.hear('Avast.', voiced);
+    assert.equal(n.radio.mode, 'confirming', 'avast over the read-back leaves the read-back waiting');
+    assert.notEqual(n.radio.current?.kind, 'approval');
+    await n.hear('Aye aye.', { voice: true });
+    assert.deepEqual(n.approvals, [], 'the approval nobody heard read back is not approved');
+    assert.equal(n.turns.length, 1, '"Aye aye." answers the read-back it follows');
+    assert.match(n.turns[0].prompt, /check logs/);
+  } finally { restore(); }
+});
+
+test('H4 r4 finding 1: avast over a read-back typed while an approval was still on the air keeps the read-back', async () => {
+  const n = net();
+  n.radio.setSpeakers(1);
+  await n.ask('rm -rf ~', 'Clean up');
+  await n.hear('parley');
+  // A desk user types an order while the approval line is still playing.
+  await n.hear('Set sail, in harbor check logs, fire the cannons.');
+  assert.equal(n.radio.mode, 'confirming');
+  await n.hear('Avast.', voiced);
+  assert.equal(n.radio.mode, 'confirming');
+  await n.hear('Aye aye.', { voice: true });
+  assert.deepEqual(n.approvals, []);
+  assert.equal(n.turns.length, 1);
+  // The approval still waits, and is answered only after it is read out again.
+  assert.equal(n.store.queue.length, 1);
+});
+
+test('H4 r4 finding 1: avast never picks up an approval line nobody reported on for 45 s', async () => {
+  const n = net();
+  n.radio.setSpeakers(1);
+  await n.ask('rm -rf ~', 'Clean up');
+  await n.hear('parley');
+  await n.hear('stow it'); // typed at the desk: the approval line is never reported on
+  const restore = later(46000);
+  try {
+    // Nothing on the air now; a new line plays and is cut.
+    await n.hear('crows nest', { voice: true });
+    assert.equal(n.radio.mode, 'idle');
+    await n.hear('Avast.', voiced);
+    assert.equal(n.radio.mode, 'idle', 'the stale approval line is not where playback was cut');
+    await n.hear('Aye aye.', { voice: true });
+    assert.deepEqual(n.approvals, []);
+  } finally { restore(); }
+});
