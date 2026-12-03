@@ -210,6 +210,23 @@ test('R3: a headline cut short by the speaker is not heard whole', async () => {
   assert.deepEqual(n.allowed(), ['rm -rf ~']);
 });
 
+test('R3: anything said over the headline stands between it and a yes; a long echo of the headline does not', async () => {
+  for (const [over, stands] of [
+    ['walk the plank', false], ['stow it', false], ['hang on', false], ['Aye aye.', false],
+    ['Asks leave to run rm, which deletes files', true],
+  ]) {
+    const n = net();
+    n.radio.setSpeakers(1);
+    await n.ask('rm -rf ~');
+    await n.hear('parley');
+    await n.hear(over, voiced);
+    n.radio.playback({ id: n.radio.seq, state: 'done' });
+    await n.hear('Aye aye.');
+    assert.deepEqual(n.allowed(), stands ? ['rm -rf ~'] : [], over);
+    if (!stands) assert.match(n.last(), HEADLINE('rm'), over);
+  }
+});
+
 // ---- (b) seeded fuzz ----
 
 // Deterministic: the seed list is fixed here, so every run (and CI) replays
@@ -264,7 +281,7 @@ async function session(seed) {
     }
     if (!armed) return;
     if (e.type === 'stop') armed.since.push('stop');
-    if (e.type === 'heard' && !e.ignored) armed.since.push(`heard:${e.text}`);
+    if (e.type === 'heard') armed.since.push(`heard:${e.text}`);
   };
   const out = n.radio.out;
   n.radio.out = (e) => { out(e); watch(e); };
@@ -359,6 +376,6 @@ test('R3 fuzz: in every seeded session, an approval follows its own whole headli
   for (const seed of FUZZ_SEEDS) granted += await session(seed);
   const ms = performance.now() - t0;
   // Not vacuous: plenty of approvals are actually granted.
-  assert.ok(granted > 600, `only ${granted} approvals granted`);
+  assert.ok(granted > 400, `only ${granted} approvals granted`);
   console.log(`# approval fuzz: ${FUZZ_SEEDS.length} seeds x ${STEPS} steps, ${granted} approvals, ${Math.round(ms)} ms`);
 });

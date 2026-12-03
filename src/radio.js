@@ -54,9 +54,10 @@ export class Radio {
   // R3, the approval invariant, enforced in #approve(): "aye aye" approves an
   // approval only when that item's whole approval headline (who, the command
   // summary and its risk words, then the question) was the last line said, and
-  // nothing has been said, cut or switched since. say() arms it only for that
-  // line; any other line, an interrupt, a cut in playback, or a change of mode
-  // or of the item on the air disarms it. A yes that finds it disarmed is
+  // nothing has been said, heard, cut or switched since. say() arms it only for
+  // that line; any other line, any utterance but an exact yes (even one
+  // ignored over the dispatcher's voice), an interrupt, a cut in playback, or a
+  // change of mode or of the item on the air disarms it. A yes that finds it disarmed is
   // answered by saying the whole headline again.
   #mode = 'idle';
   #current = null;
@@ -153,7 +154,7 @@ export class Radio {
     // A report is read in the voice of the crew member who wrote it.
     const item = meta.itemId && this.store.queue.find((i) => i.id === meta.itemId);
     const speaker = meta.speaker ?? (item ? this.store.thread(item.threadId)?.callsign : null) ?? null;
-    this.lines.push({ id, rich, text, itemId: meta.itemId ?? null, overlap: Boolean(meta.overlap), body: meta.body ?? null, t: Date.now() });
+    this.lines.push({ id, rich, text, itemId: meta.itemId ?? null, overlap: Boolean(meta.overlap), body: meta.body ?? null, arm: Boolean(this.armed), t: Date.now() });
     if (this.lines.length > 40) this.lines.shift();
     if (!this.speakers) this.doneUpTo = id;
     this.out({ type: 'say', id, text, rich, dense: isDense(rich), speaker });
@@ -332,6 +333,15 @@ export class Radio {
     return words.length >= 3 && hits / words.length >= 0.7;
   }
 
+  // A long stretch of the approval headline coming back through the mic is
+  // that headline, and leaves it standing. A short phrase that could be an
+  // echo or could be the operator ("walk the plank") counts as said (R3).
+  #echoOfHeadline(text) {
+    const line = this.armed && this.lines.find((l) => l.id === this.armed.lineId);
+    const heard = normalize(text, this.pack);
+    return Boolean(line) && heard.split(' ').length >= 5 && normalize(line.text, this.pack).includes(heard);
+  }
+
   // ---- input ----
   // One utterance. `voice` is true for speech recognition (subject to the
   // talking-over rule), false for typed text. Utterances are handled in order.
@@ -408,6 +418,7 @@ export class Radio {
       // happened. Checked first, so its own "avast" or "aye aye" never acts.
       if (this.#isEcho(text)) {
         this.heard = { echo: true };
+        if (!this.#echoOfHeadline(text)) this.armed = null;
         if (!this.draft && !this.crosstalk) this.#unpause();
         return;
       }
@@ -418,9 +429,12 @@ export class Radio {
         this.out({ type: 'heard', text, join });
         return this.#interrupt(true);
       }
-      // Heard over the dispatcher: shown greyed out, never acted on.
+      // Heard over the dispatcher: shown greyed out, never acted on. Still,
+      // the operator said something after the headline, so a yes must follow
+      // the headline said again (R3).
       this.out({ type: 'heard', text, join: false, ignored: 'spoken over the First Mate' });
       this.heard = { ignored: true };
+      this.armed = null;
       // A barge-in cue ("wait", or "avast" with more words after it) keeps
       // playback paused a moment, so the operator can say "avast" on its own.
       if (this.crosstalk || this.#bargeIn(text) || this.#interruptRest(text) !== null) return this.#holdCrosstalk(text);
@@ -428,7 +442,9 @@ export class Radio {
       return;
     }
 
-    // Typed, or spoken while the dispatcher is quiet.
+    // Typed, or spoken while the dispatcher is quiet. Anything but an exact
+    // yes stands between the headline and a yes that comes after it (R3).
+    if (!exactYes(text, this.pack)) this.armed = null;
     const whole = text;
     const rest = this.#interruptRest(text);
     if (rest !== null) {
@@ -646,7 +662,7 @@ export class Radio {
     switch (intent) {
       case 'repeat':
         // Said again whole, the approval headline still stands to be answered.
-        if (this.armed && this.mode === 'briefing' && this.current?.id === this.armed.itemId) return this.#sayApproval(this.current);
+        if (this.lines.at(-1)?.arm && this.mode === 'briefing' && this.current?.id === this.lines.at(-1).itemId) return this.#sayApproval(this.current);
         return this.say(this.lastSaid || this.#t('nothingToRepeat'));
       case 'radiocheck':
         return this.say(this.#t('soundCheck'));
