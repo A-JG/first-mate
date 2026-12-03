@@ -610,17 +610,19 @@ export function describeRequest(toolName, input = {}, { pack } = {}) {
     // R9: the agent's claim never costs a fact. The fullest wording of the
     // command that fits on its own is chosen first; the claim is added only if
     // it fits whole beside it, and is otherwise left out.
-    let summary = null;
-    for (const form of [shell.summary, ...shell.forms]) {
-      const m = more || form !== shell.summary;
-      if (fits(form, m)) { summary = form; more = m; break; }
-    }
-    if (summary === null) {
-      more = true;
-      summary = `${shell.forms.at(-1).slice(0, HEADLINE_MAX - MORE_HINT_ROOM - 1).replace(/\s+\S*$/, '')}…`;
-    }
+    const pick = (must) => {
+      for (const form of [shell.summary, ...shell.forms]) {
+        const m = must || form !== shell.summary;
+        if (fits(form, m)) return [form, m];
+      }
+      return [`${shell.forms.at(-1).slice(0, HEADLINE_MAX - MORE_HINT_ROOM - 1).replace(/\s+\S*$/, '')}…`, true];
+    };
+    let summary;
+    [summary, more] = pick(more);
     if (says && fits(`${summary}${says}`)) summary = `${summary}${says}`;
-    else if (says) more = true;
+    // A claim left out is more to hear: the wording is picked again with
+    // room for "more grog" in the headline.
+    else if (says && !more) [summary, more] = pick(true);
     return { summary, details, more };
   }
   const name = (s) => said(String(s));
@@ -637,7 +639,7 @@ export function describeRequest(toolName, input = {}, { pack } = {}) {
     return { summary: `fetch a page from ${host ? name(host) : 'a website'}.`, details: [] };
   }
   if (toolName === 'WebSearch') {
-    return { summary: `search the web for ${speakable(input.query ?? 'something')}.`, details: [] };
+    return { summary: `search the web for ${input.query ? name(speakable(input.query)) : 'something'}.`, details: [] };
   }
   if (toolName.startsWith('mcp__')) {
     const [, server, tool] = toolName.split('__');
