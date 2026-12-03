@@ -233,7 +233,8 @@ export async function runCase(c, { router = 'oracle', replay = null, recorder = 
     else action = 'readback';
   } else if (caseTones.includes('cancel')) action = 'cancel';
   else if (radio.draft && (draftBefore === 0 || radio.draft.length > draftBefore)) action = 'draft';
-  else if (caseSaid.at(-1)?.endsWith(yesNo) && radio.mode === 'briefing') action = 'reask';
+  // Asked yes or no again: over an approval or report, or over a read-back.
+  else if (caseSaid.at(-1)?.endsWith(yesNo) && (radio.mode === 'briefing' || radio.mode === 'confirming')) action = 'reask';
   else if (caseTones.includes('stop')) action = 'interrupt';
   else if (parses.at(-1)?.intent) action = 'command';
 

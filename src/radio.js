@@ -40,18 +40,14 @@ export function fromSentence(rich, at) {
 }
 
 const STALE_MS = 45000; // a line nobody reported on is assumed finished after this
-const CROSSTALK_MS = 4000; // a held voice burst is dropped after this long without more speech
+const CROSSTALK_MS = 4000; // playback held by a barge-in cue resumes after this long without more speech
 
-// How people cut into someone talking. An utterance over the dispatcher that
-// starts with one of these is the operator, even if it names nothing else.
+// How people start to cut into someone talking. Over the dispatcher's voice an
+// utterance that starts with one of these keeps playback paused for a moment
+// (so the operator can say "avast"); it is never acted on as words.
 export const BARGE_IN = ['wait', 'hang on', 'hold on', 'hold it', 'stop', 'no', 'nope', 'sorry', 'actually', 'excuse me',
   'hey', 'question', 'quick question', 'one sec', 'one second', 'but', 'first mate', 'go back', 'say again', 'repeat that',
   'slow down', 'never mind', 'scratch that', 'skip', 'what', 'why', 'how'];
-
-// Short words that say nothing about what is being talked about.
-const STOPWORDS = new Set(['that', 'this', 'there', 'their', 'they', 'them', 'then', 'than', 'with', 'have', 'from', 'were',
-  'will', 'would', 'what', 'when', 'where', 'which', 'your', 'youre', 'yeah', 'just', 'like', 'some', 'about', 'been',
-  'into', 'okay', 'well', 'also', 'here', 'only', 'very', 'over', 'it', 'its', 'ill', 'were', 'dont', 'cant', 'gonna']);
 
 export class Radio {
   constructor({ store, agents, route, sort, projects, sessions, createProject, pack, out, config = {} }) {
@@ -86,8 +82,8 @@ export class Radio {
     this.heldNotice = null; // an announcement waiting for a gap in the conversation
     this.paused = null; // { line, at }: playback paused because the operator started talking
     this.epoch = 0; // bumped by reset(); utterances queued before it are dropped
-    this.heard = null; // how the last utterance parsed: { intent, ended, interrupt, crosstalk }, for traces and evals
-    this.crosstalk = null; // a voice burst over the dispatcher, held until it is clear who spoke
+    this.heard = null; // how the last utterance parsed: { intent, ended, interrupt, ignored, crosstalk }, for traces and evals
+    this.crosstalk = null; // a barge-in cue heard over the dispatcher: playback stays paused until avast or quiet
     this.crosstalkTimer = null;
   }
 
@@ -200,31 +196,15 @@ export class Radio {
     return this.chain;
   }
 
-  // ---- crosstalk ----
-  // A voice over the dispatcher that says nothing to the radio (no interrupt
-  // word, no command, no end phrase, nothing from the report on the air, no
-  // crew member or ship named) may be a passer-by loud enough to pass the
-  // speech worker's near-field gate. Playback pauses and the words are held,
-  // not cut into the report or kept as an order. If the operator goes on
-  // talking, what they say next decides; if it goes quiet, the burst is
-  // dropped and the report carries on where it paused.
-  #offTopic(text) {
-    const p = parse(text, this.pack);
-    if (p.intent || p.ended) return false;
+  // ---- speech over the dispatcher ----
+  // While the dispatcher speaks only "avast" acts. Anything else heard over its
+  // voice (the operator, a passer-by, its own echo) is shown greyed out and
+  // ignored: no command runs and no draft starts. An utterance that opens with
+  // a barge-in cue ("wait", "hang on") keeps playback paused for a moment so the
+  // operator can say "avast"; if it goes quiet, the report carries on.
+  #bargeIn(text) {
     const norm = normalize(text, this.pack);
-    if (!norm) return false;
-    if (BARGE_IN.some((c) => norm === c || norm.startsWith(`${c} `))) return false;
-    const words = norm.split(' ');
-    const names = [
-      ...this.store.open.map((t) => t.callsign), ...this.store.crew.map((c) => c.name),
-      ...this.projects().flatMap((x) => [x.name, x.spoken ?? '']),
-    ].flatMap((n) => normalize(String(n), this.pack).split(' ')).filter((w) => w.length >= 3);
-    if (words.some((w) => names.includes(w))) return false;
-    const item = this.current && this.store.queue.find((i) => i.id === this.current.id);
-    const said = [...this.lines.slice(-4).map((l) => l.text), item?.brief.headline, item?.brief.ask, ...(item?.brief.details ?? [])]
-      .filter(Boolean).join(' ');
-    const topic = new Set(normalize(said, this.pack).split(' ').filter((w) => w.length >= 4 && !STOPWORDS.has(w)));
-    return !words.some((w) => w.length >= 4 && !STOPWORDS.has(w) && topic.has(w));
+    return Boolean(norm) && BARGE_IN.some((c) => norm === c || norm.startsWith(`${c} `));
   }
 
   #holdCrosstalk(text) {
@@ -257,7 +237,7 @@ export class Radio {
     if (!this.draft) this.#unpause();
   }
 
-  // The held burst turned out to come before the operator cutting in: drop it, keep the pause.
+  // The operator said "avast" after a cue: drop the hold, keep the pause.
   #clearCrosstalk() {
     clearTimeout(this.crosstalkTimer);
     this.crosstalkTimer = null;
@@ -346,6 +326,7 @@ export class Radio {
         'firstmate.routing.intent': this.heard?.intent ?? 'none',
         'firstmate.routing.ended': Boolean(this.heard?.ended),
         'firstmate.routing.interrupt': Boolean(this.heard?.interrupt),
+        'firstmate.radio.ignored': Boolean(this.heard?.ignored),
         'firstmate.radio.crosstalk': Boolean(this.heard?.crosstalk),
         'firstmate.radio.mode_after': this.mode,
         'firstmate.radio.drafting_after': Boolean(this.draft),
@@ -393,18 +374,21 @@ export class Radio {
         if (!this.draft && !this.crosstalk) this.#unpause();
         return;
       }
-      // Words that say nothing to the radio: hold them, keep the report paused.
-      if (voice && !this.draft && this.#offTopic(text)) return this.#holdCrosstalk(text);
-      // The operator is talking: their words win. Playback stops here and the
-      // interrupted report picks up once they have said their piece.
-      this.#clearCrosstalk();
-      this.out({ type: 'heard', text, join });
-      this.#interrupt(false);
+      // Heard over the dispatcher: shown greyed out, never acted on.
+      this.out({ type: 'heard', text, join: false, ignored: 'spoken over the First Mate' });
+      this.heard = { ignored: true };
+      // A barge-in cue (or more words after one) keeps playback paused a moment.
+      if (this.crosstalk || this.#bargeIn(text)) return this.#holdCrosstalk(text);
+      this.#unpause();
+      return;
     } else {
       this.out({ type: 'heard', text, join });
     }
 
-    const p = parse(text, this.pack);
+    let p = parse(text, this.pack);
+    // A misheard "avast" ("a vast", "uh-vast") only interrupts while the
+    // dispatcher speaks (#interruptRest); otherwise it is ordinary words.
+    if (p.intent === 'interrupt') p = { ...p, intent: null };
     this.heard = { ...this.heard, intent: p.intent, ended: p.ended };
 
     // The item on the air can vanish underneath us (an approval whose agent
@@ -438,6 +422,13 @@ export class Radio {
 
     if (p.intent) return this.#command(p.intent);
     if (p.ended) return p.body ? this.#transmission(p.body) : this.say(this.#t('nothingReceived'));
+    // A read-back waits for yes or no. Anything else (no proword, no end
+    // phrase) is asked again, never kept as a silent correction: a correction
+    // is "belay that, <new words>, fire the cannons", or ends with the end phrase.
+    if (this.#awaitingYesNo()) {
+      this.heard = { ...this.heard, reask: true };
+      return this.say(this.#t('yesNo'));
+    }
     this.draft = [text];
   }
 
@@ -517,8 +508,20 @@ export class Radio {
     return lines.join('\n');
   }
 
+  // A read-back (or a direct message) is on the table, waiting for yes or no.
+  // A clarifying question ("which project?") is not: its answer is an order.
+  #awaitingYesNo() {
+    return this.mode === 'confirming' && Boolean(this.pending?.project || this.pending?.thread);
+  }
+
   // ---- commands (a whole utterance that is a proword) ----
   async #command(intent) {
+    // Waiting on a read-back only yes and no act; "repeat" says it again.
+    // Every other command word is answered by asking yes or no again.
+    if (this.#awaitingYesNo() && !['yes', 'no', 'repeat'].includes(intent)) return this.say(this.#t('yesNo'));
+    // "next" ("parley", "weigh anchor") always lifts a hold ("drop anchor"),
+    // whether the hold was set while idle or while a report was on the air.
+    if (intent === 'next') this.held = false;
     switch (intent) {
       case 'repeat':
         return this.say(this.lastSaid || this.#t('nothingToRepeat'));
@@ -583,10 +586,7 @@ export class Radio {
     }
 
     // idle
-    if (intent === 'next') {
-      this.held = false;
-      return this.#briefNext();
-    }
+    if (intent === 'next') return this.#briefNext();
     return this.say(this.#t(this.store.queue.length ? 'hintNext' : 'nothingWaiting'));
   }
 

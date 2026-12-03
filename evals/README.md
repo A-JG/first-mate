@@ -99,7 +99,7 @@ FIRSTMATE_TRACE=data/traces.jsonl npm start
 
 Each line is an OTLP/JSON document. A Collector can read the file with its `otlpjsonfile` receiver. There are two kinds of span:
 
-- `firstmate.radio.hear`, one per utterance, with the mode before and after, whether it ended an order, the command word, and whether it interrupted.
+- `firstmate.radio.hear`, one per utterance, with the mode before and after, whether it ended an order, the command word, whether it interrupted, and whether it was ignored as speech over the dispatcher (`firstmate.radio.ignored`).
 - `chat <model>`, a client span for each router or interrupt-sorter call, a child of the utterance that caused it. It uses the GenAI semantic conventions (`gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`) plus the decision: `firstmate.routing.project`, `.role`, `.thread`, `.session`, `.clarify`.
 
 What the operator said is left out of spans unless `FIRSTMATE_TRACE_CONTENT=1`. The tracer is about 130 lines with no dependencies (`src/trace.js`); the OpenTelemetry SDK is not installed.

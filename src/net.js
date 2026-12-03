@@ -3,23 +3,62 @@ import { networkInterfaces } from 'node:os';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { isIP } from 'node:net';
 
-const v4 = (addr) => addr.replace(/^::ffff:/, '');
-
-export const isLoopback = (addr = '') => ['127.0.0.1', '::1'].includes(v4(addr)) || v4(addr).startsWith('127.');
-
-// Tailscale hands out 100.64.0.0/10 and fd7a:115c:a1e0::/48.
-export function isTailnet(addr = '') {
-  const a = v4(addr);
-  const m = a.match(/^100\.(\d+)\./);
-  if (m) return Number(m[1]) >= 64 && Number(m[1]) <= 127;
-  return a.toLowerCase().startsWith('fd7a:115c:a1e0:');
+// A remote address as Node reports it, reduced to a plain IP, or null when it
+// is not one. Only an IPv4-mapped IPv6 prefix is stripped; ports, lists
+// and anything else that is not a syntactically valid IP (node:net isIP) are refused.
+function ip(addr) {
+  if (typeof addr !== 'string') return null;
+  const a = addr.toLowerCase();
+  const mapped = a.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  const plain = mapped ? mapped[1] : a;
+  const family = isIP(plain);
+  return family ? { addr: plain, family } : null;
 }
 
-export function isLan(addr = '') {
-  const a = v4(addr).toLowerCase();
-  return /^10\./.test(a) || /^192\.168\./.test(a) || /^172\.(1[6-9]|2\d|3[01])\./.test(a)
-    || a.startsWith('fe80:') || /^f[cd][0-9a-f]{2}:/.test(a);
+const octets = (a) => a.split('.').map(Number);
+
+// First 16-bit groups of a valid IPv6 address, with :: expanded.
+function groups(a) {
+  const [head, tail = null] = a.split('::');
+  const part = (s) => (s ? s.split(':') : []);
+  const h = part(head);
+  const t = tail === null ? [] : part(tail);
+  // An embedded IPv4 tail (e.g. ::ffff:1.2.3.4 written oddly) counts as two groups.
+  const fill = Array(Math.max(0, 8 - h.length - t.length - t.filter((g) => g.includes('.')).length)).fill('0');
+  return [...h, ...(tail === null ? [] : fill), ...t].map((g) => (g.includes('.') ? 0 : parseInt(g, 16)));
+}
+
+export function isLoopback(addr) {
+  const p = ip(addr);
+  if (!p) return false;
+  if (p.family === 4) return octets(p.addr)[0] === 127;
+  return p.addr === '::1';
+}
+
+// Tailscale hands out 100.64.0.0/10 and fd7a:115c:a1e0::/48.
+export function isTailnet(addr) {
+  const p = ip(addr);
+  if (!p) return false;
+  if (p.family === 4) {
+    const [a, b] = octets(p.addr);
+    return a === 100 && b >= 64 && b <= 127;
+  }
+  const g = groups(p.addr);
+  return g[0] === 0xfd7a && g[1] === 0x115c && g[2] === 0xa1e0;
+}
+
+// RFC 1918 IPv4, IPv6 link-local (fe80::/10) and unique-local (fc00::/7).
+export function isLan(addr) {
+  const p = ip(addr);
+  if (!p) return false;
+  if (p.family === 4) {
+    const [a, b] = octets(p.addr);
+    return a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
+  }
+  const g = groups(p.addr)[0];
+  return (g & 0xffc0) === 0xfe80 || (g & 0xfe00) === 0xfc00;
 }
 
 // allow: "tailscale" (default) or "lan" (tailscale plus the home network).
@@ -58,10 +97,12 @@ export function loadToken(file) {
   return t;
 }
 
+// Both sides must be non-empty strings; the comparison itself is constant time.
 export function sameSecret(given, expected) {
-  const a = Buffer.from(String(given ?? ''));
-  const b = Buffer.from(String(expected ?? ''));
-  return a.length === b.length && a.length > 0 && timingSafeEqual(a, b);
+  if (typeof given !== 'string' || typeof expected !== 'string' || !given || !expected) return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 // Short-lived six-digit codes that a phone trades for the key.

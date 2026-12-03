@@ -6,7 +6,7 @@
   "private": true,
   "scripts": {
     "start": "node src/server.js",
-    "test": "node --test test/*.test.js",
+    "test": "node --test test/*.test.js test/spec/*.test.js",
     "setup:speech": "scripts/setup-speech.sh",
     "setup:voice": "scripts/setup-voice.sh",
     "build:apk": "android/build.sh",

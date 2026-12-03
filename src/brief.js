@@ -56,20 +56,24 @@ export function speakable(s) {
 // One spoken sentence describing what an agent is asking permission to do.
 export function describeRequest(toolName, input = {}) {
   if (toolName === 'Bash') {
-    // Say what it is for, then which programs run. Raw shell is unlistenable.
+    // Say which programs run first: that part is fact. The description is the
+    // agent's own words (and a prompt injection can write it), so it comes
+    // second and is framed as the agent's claim. Raw shell is unlistenable,
+    // so the full command is a detail ("more grog").
     const cmd = String(input.command ?? '').replace(/\s+/g, ' ').trim();
-    const steps = cmd.split(/&&|\|\||[;|]/).map((x) => x.trim()).filter(Boolean);
+    const steps = cmd.split(/&&|\|\||[;|]|(?<![<>])&(?![>&])/).map((x) => x.trim()).filter(Boolean);
     const programs = [...new Set(steps
       .map((x) => x.replace(/^(?:\w+=\S+\s+)+/, '').split(' '))
       .filter((w) => w[0] !== 'cd')
       .map((w) => basename(w[0]) + (/^(git|npm|pnpm|yarn|docker|cargo|go|uv|pip|pip3|gh|cf|wrangler)$/.test(w[0]) && w[1] && !w[1].startsWith('-') ? ` ${w[1]}` : '')))];
-    const why = input.description ? ` ${speakable(input.description)}.` : '';
     const runs = programs.length
-      ? `It runs ${programs.slice(0, 3).map((x) => `\`${x}\``).join(', then ')}${programs.length > 3 ? ', and more' : ''}.`
-      : '';
-    const text = speakable(steps.filter((x) => !x.startsWith('cd ')).join(', then ')).replace(/`/g, '');
-    const details = [runs, `In full: \`${text.length > 90 ? text.slice(0, 90) : text}\`${text.length > 90 ? ', and more' : ''}`].filter(Boolean);
-    return { summary: `run a command.${why}`, details };
+      ? `run ${programs.slice(0, 3).map((x) => `\`${speakable(x)}\``).join(', then ')}${programs.length > 3 ? ', and more' : ''}.`
+      : 'run a command.';
+    const claim = speakable(input.description ?? '');
+    const says = claim ? ` The agent says: ${claim}${/[.!?]$/.test(claim) ? '' : '.'}` : '';
+    const text = steps.filter((x) => !x.startsWith('cd ')).map((x) => speakable(x).replace(/`/g, '')).join(', then ');
+    const details = text ? [`In full: \`${text.length > 90 ? text.slice(0, 90) : text}\`${text.length > 90 ? ', and more' : ''}`] : [];
+    return { summary: `${runs}${says}`, details };
   }
   if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(toolName)) {
     const file = basename(String(input.file_path ?? input.notebook_path ?? 'a file'));

@@ -22,12 +22,12 @@ flowchart LR
     prowords["Pirate command words, end phrase,<br/>interrupt, mishearings: built"]:::built
     noise["Noise handling: phantom tails, split<br/>end phrase, doubled commands,<br/>misheard avast: built"]:::built
     nearend["Near-miss and quoted end phrase<br/>(fight the cannons; to over and out)<br/>built; synthetic transcripts only"]:::built
-    crosstalk["Passer-by over a report: held,<br/>not cut in: built; tried on synthetic<br/>transcripts, not real passers-by"]:::built
+    crosstalk["Over the First Mate's voice only avast acts;<br/>wait/hang on pauses, nothing else runs:<br/>built; synthetic transcripts only"]:::built
     speaker["Telling the operator's voice from<br/>a passer-by's: planned"]:::planned
     router["Routing to project, thread, session<br/>and crew trade (Haiku): built"]:::built
-    readback["Read-back and yes or no<br/>before any agent runs: built"]:::built
-    approvals["Shell commands need a spoken yes<br/>built"]:::built
-    backlog["Backlog of reports, parley,<br/>more grog, stow it: built"]:::built
+    readback["Read-back and yes or no<br/>before any agent runs; anything<br/>else is asked again: built"]:::built
+    approvals["Shell commands need a spoken yes;<br/>programs named before the agent's<br/>claim: built"]:::built
+    backlog["Backlog of reports, parley,<br/>more grog, stow it, drop and<br/>weigh anchor: built"]:::built
     crew["Eight crew with trades and voices<br/>built"]:::built
     tts["Local pirate voices (Kokoro, Piper)<br/>built"]:::built
     newproj["Maiden voyage: new project<br/>built"]:::built
@@ -37,7 +37,7 @@ flowchart LR
   end
 
   subgraph Fleet["Other computers"]
-    pair["Pairing with a six-digit code<br/>built"]:::built
+    pair["Pairing with a six-digit code,<br/>Tailscale-only allow-list on valid IPs<br/>built"]:::built
     peers["Projects and sessions on a linked laptop<br/>simulated: two dispatchers on one PC"]:::simulated
     failover["Reattach within 15 minutes, give up after,<br/>restart and stale handling<br/>simulated: scripted link, stand-in clock"]:::simulated
     peerproj["Maiden voyage on another computer<br/>planned"]:::planned
@@ -82,9 +82,14 @@ flowchart LR
 |---|---|---|---|
 | Noisy transcript dataset | simulated | `evals/dataset.jsonl` | 180 synthetic cases imitating Whisper on a walk, 73 of them stress cases (two computers, accents, queued orders, barge-in, social engineering); none recorded outdoors yet |
 | Near-miss and quoted end phrase | built | `src/prowords.js` (`nearEnd`, `quotedEnd`) | Unit tests and eval cases; synthetic transcripts only |
-| Passer-by held over a report | built | `src/radio.js` (`#offTopic`, `#holdCrosstalk`) | Unit tests and eval cases on synthetic transcripts; a passer-by using the report's own words still cuts in (`fm-168`); telling voices apart is planned |
+| Only "avast" acts over the First Mate's voice; a barge-in word ("wait", "hang on") only pauses playback; everything else is greyed out and ignored | built | `src/radio.js` (`#hear`, `#bargeIn`, `#holdCrosstalk`) | Unit tests and eval cases (`fm-049`, `fm-161` to `fm-170`, H5 spec tests) on synthetic transcripts; not tried with real passers-by. A passer-by while the First Mate is silent still cannot be told from the operator; speaker verification is planned |
+| Read-back waits for "aye aye": any other words are asked again, a correction needs the end phrase | built | `src/radio.js` (`#awaitingYesNo`) | Unit tests, eval cases `fm-082`, `fm-085` and the H5 social-engineering spec tests |
+| A misheard "avast" ("a vast", "uh-vast") while the First Mate is silent is ordinary words | built | `src/radio.js` (`#hear`, `#interruptRest`) | Unit tests and H5 spec test |
+| "Weigh anchor" (next) lifts a "drop anchor" hold, also one set during a report, and plays the next report | built | `src/radio.js` (`#command`) | Unit tests and H5 spec tests |
+| Spoken approval names every program first ("run curl, then sh"), then the agent's description as its claim | built | `src/brief.js` (`describeRequest`) | Unit tests and H5 spec tests; not tried with a real agent asking to run a hostile command |
+| Network allow-list only on syntactically valid IPv4 and IPv6 addresses; pairing key compared only as non-empty strings | built | `src/net.js` | `test/net.test.js` and H5 spec tests |
 | Deterministic eval gate | built | `evals/run-deterministic.js` | `npm run eval:deterministic`, in CI |
-| Router accuracy on recorded answers | built | `evals/fixtures/router-replay.jsonl` | 75 live Haiku answers recorded 2026-12-01 (43 from the first round, 32 for the stress cases), replayed in CI |
+| Router accuracy on recorded answers | built | `evals/fixtures/router-replay.jsonl` | 73 live Haiku answers recorded 2026-12-01 (43 from the first round, 30 for the stress cases), replayed in CI; the two cut-in answers for `fm-163` and `fm-164` were dropped when only "avast" came to cut in (PO ruling R2) |
 | Binary judge and calibration | built | `evals/judge.js`, `evals/calibrate.js` | 119 traces labelled by the agent that built them, recorded live with Sonnet and Haiku 2026-12-01; person review planned |
 | Hard-negative calibration split (wrong crew trade, dropped prohibition, guessed project, polite blanket permission, near-homophones, terse passes) | built | `evals/hard-negatives.jsonl` | 39 synthetic traces; gated on their own (TPR, TNR, kappa); caught the first rubric passing wrong crew trades (Sonnet hard-split kappa 0.742) before the crew-trade rule; one live run per rubric |
 | OpenTelemetry spans | built | `src/trace.js` | Unit test; `--trace` in CI writes them as an artifact |
