@@ -51,6 +51,26 @@ export const BARGE_IN = ['wait', 'hang on', 'hold on', 'hold it', 'stop', 'no', 
   'slow down', 'never mind', 'scratch that', 'skip', 'what', 'why', 'how'];
 
 export class Radio {
+  // R3, the approval invariant, enforced in #approve(): "aye aye" approves an
+  // approval only when that item's whole approval headline (who, the command
+  // summary and its risk words, then the question) was the last line said, and
+  // nothing has been said, cut or switched since. say() arms it only for that
+  // line; any other line, an interrupt, a cut in playback, or a change of mode
+  // or of the item on the air disarms it. A yes that finds it disarmed is
+  // answered by saying the whole headline again.
+  #mode = 'idle';
+  #current = null;
+  get mode() { return this.#mode; }
+  set mode(v) { if (v !== this.#mode) this.#switched(); this.#mode = v; }
+  get current() { return this.#current; }
+  set current(v) { if (v !== this.#current) this.#switched(); this.#current = v; }
+  // A change of mode or item: nothing heard before it is approved by a yes
+  // after it, and a pause taken over the old line is let go.
+  #switched() {
+    this.armed = null;
+    if (this.paused) this.#unpause();
+  }
+
   constructor({ store, agents, route, sort, projects, sessions, createProject, pack, out, config = {} }) {
     this.store = store;
     this.agents = agents;
@@ -87,6 +107,7 @@ export class Radio {
     this.heard = null; // how the last utterance parsed: { intent, ended, interrupt, ignored, crosstalk }, for traces and evals
     this.crosstalk = null; // a barge-in cue heard over the dispatcher: playback stays paused until avast or quiet
     this.crosstalkTimer = null;
+    this.armed = null; // { itemId, lineId }: see the approval invariant above
   }
 
   // ---- vocabulary ----
@@ -128,6 +149,7 @@ export class Radio {
     const id = ++this.seq;
     const text = rich.replace(/`/g, '');
     this.lastSaid = rich;
+    this.armed = meta.arm && meta.itemId ? { itemId: meta.itemId, lineId: id } : null;
     // A report is read in the voice of the crew member who wrote it.
     const item = meta.itemId && this.store.queue.find((i) => i.id === meta.itemId);
     const speaker = meta.speaker ?? (item ? this.store.thread(item.threadId)?.callsign : null) ?? null;
@@ -175,6 +197,10 @@ export class Radio {
     } else if (state === 'done' || state === 'stopped') {
       this.doneUpTo = Math.max(this.doneUpTo, id);
       if (this.onAir && this.onAir.id <= id) this.onAir = null;
+      // A headline cut short was not heard whole.
+      if (state === 'stopped' && this.armed && id >= this.armed.lineId) this.armed = null;
+      // The paused line finished after all (a speaker that cannot pause).
+      if (this.paused?.line && id >= this.paused.line.id) this.paused = null;
       this.#releaseNotice();
     }
   }
@@ -277,20 +303,21 @@ export class Radio {
     return this.lines.some((l) => l.id > this.doneUpTo && !l.overlap && now - l.t < STALE_MS);
   }
 
-  // Where playback was cut: the line on the air, or the first one still to
+  // Where playback was cut: the line on the air, or the latest one still to
   // play. A line nobody reported on for STALE_MS is not on the air any more.
-  // While a read-back waits for its answer, no backlog item is picked up from
-  // an older line: "aye aye" after the cut answers the read-back, never an
-  // approval the operator did not just hear.
+  // Only a line of the item now being briefed counts as a line of an item: an
+  // older line of another item (stowed, finished, or behind a read-back) is
+  // never where the operator cut in, so it never becomes the item on the air.
   #cutPoint() {
     const now = Date.now();
     const pending = this.lines.filter((l) => l.id > this.doneUpTo && now - l.t < STALE_MS);
     if (!pending.length) return null;
     const onAir = this.onAir ? pending.find((l) => l.id === this.onAir.id) ?? null : null;
-    if (onAir?.itemId) return { line: onAir, at: this.onAir.at };
-    const itemLine = this.mode === 'confirming' ? null : pending.find((l) => l.itemId);
+    const mine = (l) => this.mode === 'briefing' && Boolean(this.current) && l.itemId === this.current.id;
+    if (onAir && mine(onAir)) return { line: onAir, at: this.onAir.at };
+    const itemLine = pending.findLast(mine);
     if (itemLine) return { line: itemLine, at: 0 };
-    return { line: onAir ?? pending[0], at: onAir ? this.onAir.at : 0 };
+    return { line: onAir ?? pending.at(-1), at: onAir ? this.onAir.at : 0 };
   }
 
   // The microphone picked up the dispatcher's own voice.
@@ -439,7 +466,7 @@ export class Radio {
     // order either. Asked again.
     if (p.notYes && !this.draft) {
       this.heard = { ...this.heard, intent: null, reask: true };
-      if (this.mode === 'briefing' || this.mode === 'confirming') return this.say(this.#t('yesNo'));
+      if (this.mode === 'briefing' || this.mode === 'confirming') return this.#reask();
       return this.say(this.#t(this.store.queue.length ? 'hintNext' : 'nothingWaiting'));
     }
 
@@ -524,6 +551,7 @@ export class Radio {
   // router call that never answers) is exactly what it is for.
   reset() {
     this.epoch += 1;
+    this.paused = null;
     this.#clearCrosstalk();
     this.chain = Promise.resolve();
     this.draft = null;
@@ -542,23 +570,24 @@ export class Radio {
   }
 
   // ---- interruption ----
+  // Stops playback and remembers where, if it was a line of the item being
+  // briefed. It never changes the mode or the item on the air: a read-back
+  // stays waiting, idle stays idle, and the item briefed stays the item.
   #interrupt(ack) {
     const cut = this.paused?.line ? this.paused : (this.speaking() ? this.#cutPoint() : null);
     this.paused = null;
+    this.armed = null;
     this.out({ type: 'stop' });
     this.doneUpTo = this.seq;
     this.onAir = null;
-    const item = cut?.line.itemId && this.store.queue.find((i) => i.id === cut.line.itemId);
-    // A read-back waiting for its answer stays the thing waiting: cutting in
-    // never switches the radio to a backlog item behind the operator's back.
-    if (item && this.mode !== 'confirming') {
+    const ours = this.mode === 'briefing' && this.current && cut?.line.itemId === this.current.id;
+    const item = ours && this.store.queue.find((i) => i.id === this.current.id);
+    if (item) {
       // A resumed line carries a "back to ..." prefix; remember the report text under it.
       const { body } = cut.line;
       const line = body ? { ...cut.line, rich: body.rich, text: body.rich.replace(/`/g, '') } : cut.line;
       const at = body ? Math.max(0, cut.at - body.offset) : cut.at;
       this.interrupted = { line, at, itemId: item.id };
-      this.current = item;
-      this.mode = 'briefing';
     }
     this.tone('stop');
     if (ack) this.say(this.#t('interrupted'), { overlap: true });
@@ -571,6 +600,9 @@ export class Radio {
     if (!item) return this.say(this.#t('nothingToResume'));
     this.current = item;
     this.mode = 'briefing';
+    // An approval is never picked up mid-sentence: the whole headline again,
+    // command and risks first, so "aye aye" answers what was just heard.
+    if (item.kind === 'approval') return this.#sayApproval(item);
     const text = fromSentence(it.line.rich, it.at);
     const full = this.#t('resumeFrom', { callsign: this.#callsign(item), text });
     const offset = full.replace(/`/g, '').length - text.replace(/`/g, '').length;
@@ -613,6 +645,8 @@ export class Radio {
     if (this.#awaitingYesNo() && !['yes', 'no', 'repeat'].includes(intent)) return this.say(this.#t('yesNo'));
     switch (intent) {
       case 'repeat':
+        // Said again whole, the approval headline still stands to be answered.
+        if (this.armed && this.mode === 'briefing' && this.current?.id === this.armed.itemId) return this.#sayApproval(this.current);
         return this.say(this.lastSaid || this.#t('nothingToRepeat'));
       case 'radiocheck':
         return this.say(this.#t('soundCheck'));
@@ -656,11 +690,12 @@ export class Radio {
         return this.say(`${this.#t('movedBack', { callsign: cs })}${this.#waiting()}`);
       }
       if (item.kind === 'approval') {
-        if (intent === 'yes' || intent === 'no') {
-          this.agents.resolveApproval(item.id, intent === 'yes');
-          return this.#closeCurrent(this.#t(intent === 'yes' ? 'cleared' : 'denied', { callsign: cs }));
+        if (intent === 'yes') return this.#approve(item);
+        if (intent === 'no') {
+          this.agents.resolveApproval(item.id, false);
+          return this.#closeCurrent(this.#t('denied', { callsign: cs }));
         }
-        return this.say(this.#t('yesNo'));
+        return this.#reask();
       }
       if (intent === 'yes' || intent === 'next') {
         this.store.remove(item.id);
@@ -874,16 +909,44 @@ export class Radio {
     this.current = item;
     this.detail = 0;
     this.mode = 'briefing';
+    if (item.kind === 'approval') return this.#sayApproval(item);
     const who = this.#t('who', { callsign: thread?.callsign ?? 'Unknown', project: this.#spoken(thread) });
-    if (item.kind === 'approval') {
-      // Too many programs to name: say how to hear every one.
-      const all = item.brief.more ? ` ${this.#t('allHint')}` : '';
-      return this.say(this.#t('approval', { who, headline: `${this.#agentText(item.brief.headline, item)}${all}` }), { itemId: item.id });
-    }
     const more = item.brief.details.length ? ` ${this.#t('moreHint')}` : '';
     const headline = this.#agentText(item.brief.headline, item) || this.#t('nothingReported');
     const ask = item.brief.ask ? this.#agentText(item.brief.ask, item) : '';
     return this.say(`${who} ${headline}${ask ? ` ${ask}` : ''}${more}`, { itemId: item.id });
+  }
+
+  // The whole approval headline, from the start: who asks, the command and
+  // its risks, then the question. The only line that arms a yes (R3).
+  #sayApproval(item) {
+    const thread = this.store.thread(item.threadId);
+    const who = this.#t('who', { callsign: thread?.callsign ?? 'Unknown', project: this.#spoken(thread) });
+    // Too many programs to name: say how to hear every one.
+    const all = item.brief.more ? ` ${this.#t('allHint')}` : '';
+    return this.say(this.#t('approval', { who, headline: `${this.#agentText(item.brief.headline, item)}${all}` }), { itemId: item.id, arm: true });
+  }
+
+  // Asked again: over an approval, its whole headline (which ends with the
+  // question), so the yes that follows answers what was just heard.
+  #reask() {
+    if (this.mode === 'briefing' && this.current?.kind === 'approval') return this.#sayApproval(this.current);
+    return this.say(this.#t('yesNo'));
+  }
+
+  // The one place an approval is granted. Unless this item's whole headline
+  // is the last thing said, with nothing cut or switched since, the yes is not
+  // taken: the headline is said again, whole, and waits for a fresh yes.
+  #approve(item) {
+    const a = this.armed;
+    const whole = Boolean(a) && a.itemId === item.id && this.lines.at(-1)?.id === a.lineId
+      && this.mode === 'briefing' && this.current?.id === item.id && !this.interrupted;
+    if (!whole) {
+      this.heard = { ...this.heard, reask: true };
+      return this.#sayApproval(item);
+    }
+    this.agents.resolveApproval(item.id, true);
+    return this.#closeCurrent(this.#t('cleared', { callsign: this.#callsign(item) }));
   }
 
   // Text an agent wrote, made safe to say: the pack's command words and end
