@@ -124,7 +124,8 @@ function editDistance(a, b) {
 // consonant outline within one edit) without being an everyday word an order
 // could end on. "fight the cannons", "fiyah the cannons", "five the cannons".
 // Returns the words as heard, or null. A false end costs a read-back the
-// operator scraps with "belay that"; nothing runs without a yes.
+// operator scraps with "belay that": orders and replies alike are read back,
+// so nothing runs or is sent without a yes.
 export function nearEnd(norm, pack) {
   const words = norm.split(' ');
   const stop = pack.orderWords ?? ORDER_WORDS;

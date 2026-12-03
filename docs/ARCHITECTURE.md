@@ -30,12 +30,12 @@ flowchart LR
 
   MIC -- "WebSocket /radio<br/>(raw audio)" --> NET --> STT --> PARSE --> RADIO
   RADIO -- "order text" --> ROUTER -- "routed order" --> RADIO
-  RADIO -- "after 'aye aye'" --> AGENTS
+  RADIO -- "orders and replies, after 'aye aye'" --> AGENTS
   AGENTS -- "command or outside-project tool" --> APPROVE -- "held until spoken yes/no" --> RADIO
   AGENTS -- "work in another computer's project" --> PEER
   RADIO --> TTS -- "audio" --> SPK
   ROUTER -.-> TRACE
-  AGENTS -.-> TRACE
+  RADIO -.-> TRACE
   TRACE -.-> CI
 ```
 
@@ -92,7 +92,7 @@ sequenceDiagram
 ```mermaid
 flowchart LR
   D["evals/dataset.jsonl<br/>180 noisy transcripts"] --> DET["run-deterministic.js<br/>real parser + procedure,<br/>router answers replayed"]
-  C["evals/calibration-set.jsonl (80)<br/>+ evals/hard-negatives.jsonl (39)"] --> CAL["calibrate.js<br/>binary judge vs human labels<br/>TPR, TNR, Cohen's kappa"]
+  C["evals/calibration-set.jsonl (80)<br/>+ evals/hard-negatives.jsonl (39)"] --> CAL["calibrate.js<br/>binary judge vs labels<br/>written by the agent<br/>that built the suite<br/>TPR, TNR, Cohen's kappa"]
   FX["evals/fixtures/*.jsonl<br/>recorded live answers,<br/>keyed by prompt hash"] --> DET
   FX --> CAL
   DET --> SC["scorecard.js → evals/BENCHMARK.md"]

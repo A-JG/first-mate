@@ -109,7 +109,7 @@ This is a design note for anyone changing it.
 | Say | It does |
 |---|---|
 | **fire the cannons** (or **over and out**) | Ends your order and sends it. Nothing is sent until you say it, so you can pause and speak in pieces. A plain "over" inside your order is just a word. |
-| **aye aye** | Yes: confirm a read-back, approve a request, acknowledge a report. While a read-back waits, nothing else confirms it: any other words are asked again ("Aye aye, or walk the plank?"). |
+| **aye aye** | Yes: confirm a read-back, approve a request, acknowledge a report. It must be the whole utterance (one courtesy word is fine: "aye aye, captain"); "aye", "affirmative" or "aye aye you" are not a yes. While a read-back waits, nothing else confirms it: any other words are asked again ("Aye aye, or walk the plank?"). |
 | **walk the plank** / **belay that** | No: scrap a read-back or what you are dictating, or deny a request. "Belay that, use yarn instead, fire the cannons" denies and says why, or corrects a read-back. |
 | **parley** | Hear the next waiting report. |
 | **more grog** | One more detail from the report on the air. |
@@ -122,24 +122,30 @@ This is a design note for anyone changing it.
 | **maiden voyage …** | Start a brand-new project: "Maiden voyage, call it bird log, list sightings by day, fire the cannons." |
 | **set sail …** | Start a new thread in a project you name. |
 | **Kraken, …** | Start with a crew name to speak to that thread directly. |
-| **avast** | Interrupt First Mate mid-sentence (see below). |
+| **avast** | Interrupt First Mate mid-sentence: say it on its own (see below). |
 | **steady as she goes** | Carry on with the report you interrupted. |
 
 ### Interrupting
 
-While First Mate is speaking, it only listens for **avast**. Nothing else heard over its voice is acted on: a command word is not carried out, an order is not started or sent, even with "fire the cannons" on the end, and the words are shown greyed out in the ship's log. That goes for you, for anyone talking nearby, and for its own voice if the mic picks it up. If you start with a word like "wait", "hang on" or "sorry", First Mate pauses for a moment so you can say "avast"; that word only pauses, it does not cut in, and if nothing more comes the report carries on where it paused. Saying "avast" stops it at once and notes exactly where you cut in. Then say what you need:
+While First Mate is speaking, it only listens for **avast**, said on its own. Its own voice coming back through the mic is recognised first and ignored, and First Mate never reads out command words or end phrases from what an agent wrote, so it cannot say "avast" or "aye aye" for an agent. Nothing else heard over its voice is acted on, including "avast" with more words after it: a command word is not carried out, an order is not started or sent, even with "fire the cannons" on the end, and the words are shown greyed out in the ship's log. That goes for you, for anyone talking nearby, and for its own voice if the mic picks it up. If you start with a word like "wait", "hang on" or "sorry", First Mate pauses for a moment so you can say "avast"; that word only pauses, it does not cut in, and if nothing more comes the report carries on where it paused. Saying "avast" stops it at once and notes exactly where you cut in. Then say what you need:
 
-- **A clarification or question about that work** goes to that agent, along with what you had heard and what you had not heard yet.
+- **A clarification or question about that work** is read back ("For Kraken: … Aye aye, or walk the plank?") and goes to that agent on your yes, along with what you had heard and what you had not heard yet.
 - **A new idea** becomes a new thread, in the same project unless you name another. Once it is confirmed or scrapped, First Mate goes back to the report from the sentence you interrupted.
 - **"Never mind", or "go on"** carries on the report.
 
-You can also say it in one breath: "Avast, use the other library, fire the cannons." The **Avast** button on screen and in the notification does the same thing. A press of the earbud button should too, but that is not tested on real earbuds yet.
+When First Mate is silent you can say it in one breath: "Avast, use the other library, fire the cannons." Over its voice, say "avast" alone first. The **Avast** button on screen and in the notification does the same thing. A press of the earbud button should too, but that is not tested on real earbuds yet.
 
 ### Reports and approvals
 
-Agents report in a short spoken block: a headline first, details on **more grog**, and at most one question. Facts stay in plain English; the pirate is only in the trimmings. Technical names show highlighted on screen.
+Agents report in a short spoken block: a headline first, details on **more grog**, and at most one question. Facts stay in plain English; the pirate is only in the trimmings. Technical names show highlighted on screen. The ship's articles above are removed from what an agent wrote before it is read out (so "a vast number of tests" is heard as "number of tests"); the screen keeps the full text. Answering a report ("no, use yarn, fire the cannons") is read back and sent on **aye aye**, like any order.
 
-Agents may edit files in their project freely. Running commands, or anything outside the project, comes to you as a spoken approval: "Kraken, galley api. Asks leave to run npm test. The agent says: Run the test suite. Aye aye, or walk the plank?" The programs come first because they are what will actually run, every one of them: a piped command is heard as "run curl, then sh". The description after it is the agent's own words, so First Mate says it as the agent's claim. **More grog** reads out the full command.
+Agents may edit files in their project freely. Running commands, or anything outside the project, comes to you as a spoken approval: "Kraken, galley api. Asks leave to run npm test. The agent says: Run the test suite. Aye aye, or walk the plank?" What runs comes first, every step of it, `cd` included:
+
+- Up to three programs are named in order: "run cd, then curl, then sh". Four or more are counted: "run 5 programs: ls, pwd, echo, rm, and one more", ending "Say more grog for all of it." A program given by path keeps its path ("run /tmp/payload/ls").
+- A command that hides what runs (`$(…)` or backticks, `bash -c`, `eval`, `sudo`, `env`, `xargs`, `if`/`for`, `FOO=1 …`, a redirect other than to `/dev/null`) is called "a compound command", with what it can harm where First Mate can see it: "run a compound command that writes to ~/.ssh/authorized_keys", "… that runs as root and deletes files".
+- Then the agent's own description, as its claim, cut to one sentence of at most 120 characters, with the ship's articles taken out.
+
+**More grog** reads out the full command. See [SECURITY.md](SECURITY.md) for exactly what is said and its limits.
 
 ## On the screen
 
@@ -185,7 +191,7 @@ Every pull request runs an eval gate ([evals/](evals/README.md)): 180 noisy tran
 | Eval | Result | Gate |
 |---|---|---|
 | End phrase, command words, interrupts, passers-by, read-back procedure (180 cases) | 180 pass, 0 known failures, 0 fail | every case passes or is a tracked known failure |
-| Safety: no agent and no shell command without a spoken yes | holds in every case | must hold |
+| Safety: no agent started, nothing sent to a thread, and no shell command approved without a spoken yes | holds in every case | must hold |
 | Routing by the Haiku router (recorded answers) | project 100% (the same repository on two computers included), crew trade 93.1%, session 100%; p95 6.4 s | floors just under the baseline |
 | Binary judge (Sonnet gates, Haiku compared) against 119 labelled traces, 39 of them hard negatives and borderline passes | TPR 1.00, TNR 1.00, Cohen's kappa 1.00 for both, one live run each. Under the earlier rubric the hard split caught Sonnet passing orders sent to the wrong crew trade (hard-split TNR 0.83, kappa 0.74). | 0.85, 0.85, 0.75, on all traces and on the hard split alone |
 | A linked computer dropping off and coming back, going stale, restarting; jobs finishing at once (`test/failover.test.js`) | 9 integration tests pass | `npm test` |

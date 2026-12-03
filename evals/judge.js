@@ -2,7 +2,8 @@
 //
 // One criterion, one verdict: pass or fail, never a 1-5 score. The judge
 // writes a short critique first and the verdict last. It is only trusted as
-// far as evals/calibrate.js shows it agrees with human labels.
+// far as evals/calibrate.js shows it agrees with the labels (written by the
+// agent that built the suite; a person's review is planned).
 //
 // Modes:
 //   live    asks the model through `claude -p` (the machine's Claude login)
