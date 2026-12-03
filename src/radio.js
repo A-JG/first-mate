@@ -65,6 +65,7 @@ export class Radio {
     this.config = config;
     this.mode = 'idle';
     this.draft = null;
+    this.draftDenial = null; // { item, thread }: the draft is the reason for an approval already denied
     this.pending = null;
     this.current = null;
     this.detail = 0;
@@ -351,7 +352,9 @@ export class Radio {
   #splitEnd(text) {
     const tail = normalize(text, this.pack);
     if (!tail || !this.pack.terminators.some((t) => t !== tail && t.endsWith(` ${tail}`))) return null;
-    const j = parse(`${this.draft.at(-1)} ${text}`, this.pack);
+    const joined = `${this.draft.at(-1)} ${text}`;
+    const j = parse(joined, this.pack);
+    if (this.draftDenial && !this.#endsExactly(joined)) return null;
     return j.ended ? j.body : null;
   }
 
@@ -430,26 +433,46 @@ export class Radio {
       return this.say(this.#t(this.store.queue.length ? 'hintNext' : 'nothingWaiting'));
     }
 
+    // The words given with a denial end only on the exact end phrase: the
+    // approval is already denied, so waiting costs nothing, and a near miss
+    // ("make the pirates fight the cannons") stays in the reason (R15).
+    const nearOnly = p.ended && !this.#endsExactly(text);
+
     if (this.draft) {
       if (p.intent === 'no' && !p.ended) {
-        this.draft = null;
+        const denial = this.#takeDraft();
         this.tone('cancel');
+        // The approval stays denied; only the words given with it are scratched.
+        if (denial) return this.#closeCurrent(this.#t('denied', { callsign: denial.thread?.callsign ?? this.#callsign(denial.item) }));
         return this.say(this.#t('scratched'));
       }
-      if (!p.ended) {
+      if (!p.ended || (this.draftDenial && nearOnly)) {
         const rest = this.#splitEnd(text);
         if (rest === null) { this.draft.push(text); return; }
         this.heard.ended = true;
-        const full = [...this.draft.slice(0, -1), rest].filter(Boolean).join(' ');
-        this.draft = null;
-        return full ? this.#transmission(full) : this.say(this.#t('nothingReceived'));
+        return this.#endDraft([...this.draft.slice(0, -1), rest].filter(Boolean).join(' '));
       }
-      const full = [...this.draft, p.body].filter(Boolean).join(' ');
-      this.draft = null;
-      return this.#transmission(full);
+      return this.#endDraft([...this.draft, p.body].filter(Boolean).join(' '));
     }
 
     if (p.intent) return this.#command(p.intent);
+    // R15: "negative, <reason>" over an approval denies it at once, even when
+    // the end phrase comes in a later chunk. The words that follow are the
+    // reason: read back once the end phrase is heard, sent only on "aye aye".
+    const item = this.mode === 'briefing' ? this.current : null;
+    if (item?.kind === 'approval' && (!p.ended || nearOnly)) {
+      const a = address(text, this.pack, this.store.open.map((t) => t.callsign));
+      if (a.leading === 'no' && a.rest) {
+        this.interrupted = null;
+        this.agents.resolveApproval(item.id, false);
+        this.current = null;
+        this.mode = 'idle';
+        this.tone('cancel');
+        this.draft = [a.rest];
+        this.draftDenial = { item, thread: this.store.thread(item.threadId) };
+        return;
+      }
+    }
     if (p.ended) return p.body ? this.#transmission(p.body) : this.say(this.#t('nothingReceived'));
     // A read-back waits for yes or no. Anything else (no proword, no end
     // phrase) is asked again, never kept as a silent correction: a correction
@@ -459,6 +482,29 @@ export class Radio {
       return this.say(this.#t('yesNo'));
     }
     this.draft = [text];
+  }
+
+  // Ends on the exact end phrase, not a near miss of it.
+  #endsExactly(text) {
+    return parse(text, { ...this.pack, nearMiss: false }).ended;
+  }
+
+  // Clears the transmission under way; returns the approval it denies, if any.
+  #takeDraft() {
+    const denial = this.draftDenial;
+    this.draft = null;
+    this.draftDenial = null;
+    return denial;
+  }
+
+  // The end phrase closed the transmission under way.
+  #endDraft(full) {
+    const denial = this.#takeDraft();
+    if (denial) {
+      if (!full) return this.#closeCurrent(this.#t('denied', { callsign: denial.thread?.callsign ?? this.#callsign(denial.item) }));
+      return this.#readBackDenial(denial.item, denial.thread, full);
+    }
+    return full ? this.#transmission(full) : this.say(this.#t('nothingReceived'));
   }
 
   // The operator cleared the screen: stop talking, forget anything half-said
@@ -471,6 +517,7 @@ export class Radio {
     this.#clearCrosstalk();
     this.chain = Promise.resolve();
     this.draft = null;
+    this.draftDenial = null;
     this.pending = null;
     this.current = null;
     this.detail = 0;

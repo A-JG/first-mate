@@ -136,6 +136,7 @@ function editDistance(a, b) {
 // operator scraps with "belay that": orders and replies alike are read back,
 // so nothing runs or is sent without a yes.
 export function nearEnd(norm, pack) {
+  if (pack.nearMiss === false) return null; // set where only the exact end phrase ends a transmission
   const words = norm.split(' ');
   const stop = pack.orderWords ?? ORDER_WORDS;
   for (const t of pack.terminators) {
@@ -150,9 +151,11 @@ export function nearEnd(norm, pack) {
   return null;
 }
 
-// The end phrase (or a near miss of it) that ends `bodyNorm`, unless it is quoted.
-function endPhrase(body, bodyNorm, pack) {
-  const t = pack.terminators.find((x) => bodyNorm === x || bodyNorm.endsWith(` ${x}`)) ?? nearEnd(bodyNorm, pack);
+// The end phrase that ends `bodyNorm`, unless it is quoted. A near miss of one
+// counts only when `near` is set and no exact end phrase is there.
+function endPhrase(body, bodyNorm, pack, near) {
+  const exact = pack.terminators.find((x) => bodyNorm === x || bodyNorm.endsWith(` ${x}`));
+  const t = exact ?? (near ? nearEnd(bodyNorm, pack) : null);
   if (!t || quotedEnd(body, t, pack)) return null;
   return t;
 }
@@ -163,16 +166,23 @@ function parseOnce(text, pack) {
   let body = text.trim();
   let bodyNorm = norm;
 
-  // A stuttered end phrase ("fire the cannons, fire the cannons") is stripped
-  // whole; one that is quoted ("... to over and out, fire the cannons") stays.
+  // R15: one end phrase per transmission. The exact end phrase if it is there,
+  // else a near miss of it, never a second: "make the pirates fight the
+  // cannons, fire the cannons" keeps "fight the cannons". A stutter of the
+  // same exact phrase ("fire the cannons, fire the cannons") is one end phrase
+  // heard twice and is stripped whole; a quoted one ("... to over and out,
+  // fire the cannons") stays.
+  let first = null;
   for (let round = 0; round < 4; round += 1) {
-    const t = endPhrase(body, bodyNorm, pack);
-    if (!t) break;
+    const t = endPhrase(body, bodyNorm, pack, first === null);
+    if (!t || (first !== null && t !== first)) break;
+    first = t;
     ended = true;
     const next = stripSuffix(body, t, pack);
     if (next === body) { bodyNorm = bodyNorm.slice(0, bodyNorm.length - t.length).trim(); break; }
     body = next;
     bodyNorm = normalize(body, pack);
+    if (!pack.terminators.includes(t)) break; // a near miss is never repeated
   }
   // A command may carry one courtesy word: "aye aye, captain".
   let cmd = bodyNorm;
