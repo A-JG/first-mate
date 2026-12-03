@@ -240,3 +240,23 @@ test('H4 r4 finding 6: an unreadable line warns about a step whose name a quote 
   assert.match(unread("echo 'hi; m\\v ~/.ssh /tmp/x").summary, /moves `~\/\.ssh`/);
   assert.match(unread('echo \'hi; tee ~/"/.ssh/authorized_keys"').summary, /SSH folder/);
 });
+
+// ---- Finding 7: "I" repeated is never a yes ----
+
+test('H4 r4 finding 7: "I" said any number of times over an approval is asked again', async () => {
+  for (const u of ['I, I, I.', 'i i i i', 'I. I. I. I. I.', 'I, I, I, captain.']) {
+    assert.equal(parse(u, pack).notYes, true, u);
+    const n = net();
+    await n.ask('rm -rf ~', 'Clean up');
+    await n.hear('parley');
+    const before = n.said.length;
+    await n.hear(u);
+    assert.equal(n.radio.draft, null, `no dictation on "${u}"`);
+    assert.equal(n.said.length, before + 1, `asked again on "${u}"`);
+    assert.match(n.last(), /Aye aye, or walk the plank\?$/);
+    await n.hear('Aye aye.');
+    assert.deepEqual(n.approvals.map((a) => a.allow), [true]);
+  }
+  // One "I" is a word, not a near yes.
+  assert.notEqual(parse('I', pack).notYes, true);
+});

@@ -192,8 +192,15 @@ function parseOnce(text, pack) {
   // A sound close to yes that is not one (`notYes` in the pack: "i i", "I...
   // I...", "I, I, captain"), on its own or repeated: never a yes, never an
   // order, never the start of dictation. Asked again like any other near yes.
+  // One that is a word said twice ("i i") counts said any number of times
+  // past that ("I, I, I.").
   const u = units(cmd);
-  if ((pack.notYes ?? []).some((x) => cmd === x || u.includes(x))) return { ended, body, intent: null, notYes: true };
+  const said = (x) => {
+    if (cmd === x || u.includes(x)) return true;
+    const base = units(x)[0];
+    return Boolean(base) && u.includes(base) && cmd.split(' ').length >= x.split(' ').length;
+  };
+  if ((pack.notYes ?? []).some(said)) return { ended, body, intent: null, notYes: true };
   return { ended, body, intent: u.map((x) => commandFor(x, pack)).find(Boolean) ?? null };
 }
 
