@@ -65,7 +65,7 @@ The 180 cases cover the first round's nine categories, the end phrase on a walk 
 - the end phrase never leaks into the order sent to the router (one the operator quoted, "set the exit message to over and out", is part of the order);
 - every project, session and thread the dispatcher acts on exists;
 - when the crew member whose trade fits is free, they get the job;
-- p95 time per case stays under 25 ms.
+- p95 time per case stays under 25 ms, timed in a warm process (one untimed case runs first, since the dispatcher is a long-running server).
 
 **Pass 2, replayed router.** The same cases go through the real router (`src/router.js`), with the model's answers replayed from `fixtures/router-replay.jsonl`. Every answer must have the router's fields with valid values, and the invariants above must hold. A field the schema does not have is ignored by the router; it is counted as schema drift and reported, not gated. Routing accuracy against the ground truth (project, crew trade, crew member, session, thread, and routing versus asking) must stay above floors set just under the recorded baseline. The recorded router p95 latency must stay under 8 s.
 
