@@ -189,3 +189,27 @@ test('H4 r4 finding 3: substitutions nested deeper than the reader follows make 
   // Three deep is still read.
   assert.match(unread('echo $(echo $(echo $(rm -rf ~)))').summary, /^run a compound command .*deletes files/);
 });
+
+// ---- Finding 4: scrub runs until nothing more comes out ----
+
+const radioWords = / (aye aye|avast|a vast|fire the cannons|over and out|walk the plank) /;
+const plainWords = (s) => ` ${s.toLowerCase().replace(/[^a-z]+/g, ' ')} `;
+
+test('H4 r4 finding 4: removing one command word never joins the halves around it into another', async () => {
+  for (const t of ['Done: aye belay aye now.', 'fire belay the cannons?', 'Done: a belay vast.', 'Check aye walk belay the plank aye status.',
+    'Check a walk belay the plank vast status.', 'aye aye belay aye belay aye']) {
+    const out = scrub(t, pack);
+    assert.doesNotMatch(plainWords(out), radioWords, `${t} -> ${out}`);
+    assert.equal(scrub(out, pack), out, `a second scrub changes nothing: ${t}`);
+  }
+  for (const description of ['Check aye walk belay the plank aye status.', 'Check a walk belay the plank vast status.']) {
+    assert.doesNotMatch(plainWords(claim(description, pack)), radioWords, description);
+  }
+  const n = net();
+  n.radio.setSpeakers(1);
+  const brief = extractBrief('<radio>\nDone: aye belay aye now.\nASK: fire belay the cannons?\n</radio>');
+  n.report(brief.headline, { ask: brief.ask });
+  await n.hear('parley');
+  await n.ask('ls', 'Check aye walk belay the plank aye status.');
+  for (const line of n.said) assert.doesNotMatch(plainWords(line.replace(/Aye aye, or walk the plank\?$/, '')), radioWords, line);
+});
