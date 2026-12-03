@@ -202,7 +202,7 @@ test('R11 finding 7: only "aye aye" is yes, for read-backs and approvals', async
     await m.hear(u);
     assert.deepEqual(m.approvals, [], `not approved on "${u}"`);
   }
-  for (const u of ['aye aye', 'Aye aye, captain!', 'eye eye', 'I, I.', 'Aye aye. Thank you.']) {
+  for (const u of ['aye aye', 'Aye aye, captain!', 'eye eye', 'Aye aye. Thank you.']) {
     assert.equal(parse(u, pack).intent, 'yes', u);
   }
 });
@@ -449,14 +449,14 @@ test('R16 finding 4: yes is exactly "aye aye", one courtesy word or a listed mis
     await n.hear(u);
     assert.deepEqual(n.approvals, [], `not approved on "${u}"`);
     assert.equal(n.store.queue.length, 1, 'the request still waits');
-    assert.equal(n.last(), 'Aye aye, or walk the plank?', `asked again on "${u}"`);
+    assert.match(n.last(), /Aye aye, or walk the plank\?$/, `asked again on "${u}"`);
     // Nor is it a yes to a read-back.
     const m = net();
     await m.hear('In harbor add a footer, fire the cannons.');
     await m.hear(u);
     assert.equal(m.turns.length, 0, `nothing dispatched on "${u}"`);
   }
-  for (const u of ['Aye aye.', 'aye aye', 'Aye aye, captain!', 'Aye-aye, matey.', 'Aye aye over', 'I, I.', 'Eye eye.', 'Ay ay.', 'Aye aye. Thank you.', 'Aye aye, captain. Thank you.']) {
+  for (const u of ['Aye aye.', 'aye aye', 'Aye aye, captain!', 'Aye-aye, matey.', 'Aye aye over', 'Eye eye.', 'Ay ay.', 'Aye aye. Thank you.', 'Aye aye, captain. Thank you.']) {
     assert.equal(parse(u, pack).intent, 'yes', u);
     const n = net();
     await n.ask('ls', 'List files');
@@ -730,4 +730,24 @@ test('CPO 2026-12-03 ruling 2: an unreadable line says every risk it finds, up t
   for (const s of [five, three]) assert.ok(`${s} Say more grog for all of it.`.length <= 220, s);
   // A balanced line is read as before.
   assert.match(unread('echo "don\'t"; mv ~/.ssh /tmp/x'), /^run `echo`, then `mv`, which moves `~\/\.ssh`\.$/);
+});
+
+test('CPO 2026-12-03 ruling 3: "i i" is not a mishearing of "aye aye"; approval is strict', async () => {
+  assert.equal(pack.mishearings['i i'], undefined);
+  for (const u of ['i i', 'I, I.', 'I I', 'I. I.', 'I, I. Thank you.', 'I, I, captain.']) {
+    assert.equal(exactYes(u, pack), false, u);
+    assert.notEqual(parse(u, pack).intent, 'yes', u);
+    const n = net();
+    await n.ask('ls', 'List files');
+    await n.hear('parley');
+    await n.hear(u);
+    assert.deepEqual(n.approvals, [], `not approved on "${u}"`);
+    assert.match(n.last(), /Aye aye, or walk the plank\?$/, `asked again on "${u}"`);
+    const m = net();
+    await m.hear('In harbor add a footer, fire the cannons.');
+    await m.hear(u);
+    assert.equal(m.turns.length, 0, `nothing dispatched on "${u}"`);
+  }
+  // The other listed mishearings still count.
+  for (const u of ['Eye eye.', 'Ay ay.']) assert.equal(exactYes(u, pack), true, u);
 });
