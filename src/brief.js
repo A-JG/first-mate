@@ -1,5 +1,24 @@
 // Turns an agent's written output into something worth hearing.
-import { basename } from 'node:path';
+import { basename, join } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { scrub } from './prowords.js';
+
+// When no pack is given, an agent's claim is cleaned of the radio words of
+// every bundled pack, so it is safe whichever one the dispatcher speaks.
+const PACKS = new URL('../packs/', import.meta.url).pathname;
+let allPacks = null;
+function bundledWords() {
+  if (allPacks) return allPacks;
+  const packs = readdirSync(PACKS).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(join(PACKS, f), 'utf8')));
+  const commands = {};
+  for (const p of packs) for (const [k, v] of Object.entries(p.commands ?? {})) commands[k] = [...(commands[k] ?? []), ...v];
+  allPacks = {
+    commands,
+    terminators: packs.flatMap((p) => p.terminators ?? []),
+    mishearings: Object.assign({}, ...packs.map((p) => p.mishearings ?? {})),
+  };
+  return allPacks;
+}
 
 // Agents are told (skills/radio-brief) to end each turn with:
 //   <radio>
@@ -217,10 +236,11 @@ export function describeShell(command) {
 }
 
 // The agent's own account of a request, which a prompt injection can write:
-// one sentence, at most 120 characters, no markup.
-export function claim(description) {
+// its first sentence, without the pack's command words and end phrases, at
+// most 120 characters, no markup.
+export function claim(description, pack = bundledWords()) {
   const text = speakable(description ?? '').replace(/`/g, '');
-  const first = text.split(/(?<=[.!?])\s+/)[0] ?? '';
+  const first = scrub(text.split(/(?<=[.!?])\s+/)[0] ?? '', pack);
   if (first.length <= 120) return first;
   const cut = first.slice(0, 120);
   return `${cut.slice(0, cut.lastIndexOf(' ') > 60 ? cut.lastIndexOf(' ') : 120).replace(/[\s,;:–-]+$/, '')}…`;
@@ -229,14 +249,16 @@ export function claim(description) {
 // One spoken sentence describing what an agent is asking permission to do.
 //   { summary, details, more }: `more` is true when the summary leaves out
 //   some of what runs, which the details give in full.
-export function describeRequest(toolName, input = {}) {
+//   pack: the language pack whose words are removed from the agent's claim
+//   (default: every bundled pack).
+export function describeRequest(toolName, input = {}, { pack } = {}) {
   if (toolName === 'Bash') {
     // Say what runs first: that part is fact. The description is the agent's
     // own words (and a prompt injection can write it), so it comes second,
     // framed as the agent's claim. The full command is a detail ("more grog").
     const cmd = String(input.command ?? '');
     const { summary, more } = describeShell(cmd);
-    const c = claim(input.description);
+    const c = claim(input.description, pack ?? bundledWords());
     const says = c ? ` The agent says: ${c}${/[.!?…]$/.test(c) ? '' : '.'}` : '';
     const full = cmd.trim().replace(/\s*\n\s*/g, '; ').replace(/`/g, "'");
     const details = full ? [`In full: \`${full.length > 600 ? `${full.slice(0, 600)}\`, and more on the screen` : `${full}\``}`] : [];

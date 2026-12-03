@@ -1,16 +1,25 @@
 // Turns one transcribed utterance into radio procedure: is it a command, does
 // it end the transmission, who is it addressed to.
 
+// The same text is normalized several times per utterance (end phrase,
+// addressing, quotes), so the last few results are kept per pack.
+const memo = new WeakMap();
+
 export function normalize(text, pack) {
-  let s = ` ${text.toLowerCase()} `;
-  for (const [from, to] of Object.entries(pack.mishearings ?? {})) {
-    s = s.split(` ${from} `).join(` ${to} `);
-  }
-  s = s.replace(/['’]/g, '').replace(/[^a-z0-9]+/g, ' ');
-  for (const [from, to] of Object.entries(pack.mishearings ?? {})) {
-    s = s.split(` ${from} `).join(` ${to} `);
-  }
-  return s.trim();
+  let seen = memo.get(pack);
+  if (!seen) memo.set(pack, (seen = new Map()));
+  const hit = seen.get(text);
+  if (hit !== undefined) return hit;
+  const swap = (s) => {
+    for (const [from, to] of Object.entries(pack.mishearings ?? {})) {
+      if (s.includes(` ${from} `)) s = s.split(` ${from} `).join(` ${to} `);
+    }
+    return s;
+  };
+  const out = swap(swap(` ${text.toLowerCase()} `).replace(/['’]/g, '').replace(/[^a-z0-9]+/g, ' ')).trim();
+  if (seen.size >= 64) seen.delete(seen.keys().next().value);
+  seen.set(text, out);
+  return out;
 }
 
 // Remove a spoken phrase from the end / start of the original text, keeping the
