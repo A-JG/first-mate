@@ -49,18 +49,21 @@ function commandFor(norm, pack) {
 // is dropped here, so "Aye aye. Thank you." is still a yes.
 export const PHANTOM_TAILS = ['thank you very much', 'thank you for watching', 'thanks for watching', 'thank you', 'thanks', 'bye bye', 'bye', 'you'];
 
-// "aye aye aye aye" -> "aye aye": recognisers repeat a short phrase heard twice.
-function collapse(norm) {
+// "aye aye aye aye" -> ["aye", "aye aye"]: recognisers repeat a short phrase
+// heard twice. Every unit the phrase is a repeat of, shortest first.
+function units(norm) {
   const w = norm.split(' ');
+  const out = [];
   for (let k = 1; k <= w.length / 2; k++) {
     if (w.length % k) continue;
     const unit = w.slice(0, k).join(' ');
     let same = true;
     for (let i = k; i < w.length && same; i += k) same = w.slice(i, i + k).join(' ') === unit;
-    if (same) return unit;
+    if (same) out.push(unit);
   }
-  return norm;
+  return out;
 }
+const collapsedCommand = (norm, pack) => units(norm).map((u) => commandFor(u, pack)).find(Boolean) ?? null;
 
 // Words that introduce a quotation. An end phrase straight after one of these,
 // with no pause (no punctuation) in between, is being quoted, not said:
@@ -161,12 +164,11 @@ function parseOnce(text, pack) {
     body = next;
     bodyNorm = normalize(body, pack);
   }
-  // A command may carry a courtesy word: "affirmative, over".
+  // A command may carry one courtesy word: "aye aye, captain".
   let cmd = bodyNorm;
-  for (const c of pack.courtesy ?? []) {
-    if (cmd.endsWith(` ${c}`)) cmd = cmd.slice(0, -c.length).trim();
-  }
-  return { ended, body, intent: commandFor(cmd, pack) ?? commandFor(collapse(cmd), pack) };
+  const c = (pack.courtesy ?? []).find((x) => cmd.endsWith(` ${x}`));
+  if (c) cmd = cmd.slice(0, -c.length).trim();
+  return { ended, body, intent: commandFor(cmd, pack) ?? collapsedCommand(cmd, pack) };
 }
 
 // parse("add a test for login, over and out") ->
@@ -179,10 +181,75 @@ export function parse(text, pack) {
   const norm = normalize(text, pack);
   for (const tail of PHANTOM_TAILS) {
     if (!norm.endsWith(` ${tail}`)) continue;
-    const q = parseOnce(stripSuffix(text, tail, pack), pack);
+    const head = stripSuffix(text, tail, pack);
+    const q = parseOnce(head, pack);
+    // Yes is the whole utterance. A phantom only trails it as a sentence of
+    // its own ("Aye aye. Thank you."); "aye aye you" and "aye bye" are not a yes.
+    if (q.intent === 'yes' && !/[.!?]["”’]?$/.test(head)) q.intent = null;
     if (q.ended || q.intent) return q;
   }
   return p;
+}
+
+// Every phrase the radio acts on: the pack's command words and end phrases.
+export function radioPhrases(pack) {
+  return [...new Set([...Object.values(pack.commands ?? {}).flat(), ...(pack.terminators ?? [])])];
+}
+
+// Removes the pack's command words and end phrases (and anything that is heard
+// as one, such as "a vast" for "avast") from text an agent wrote, before the
+// First Mate reads it out, so it can never say them on an agent's behalf. Works
+// on words, so "aye-aye", "Fire the cannons!" and "x/avast" are all caught.
+// With `keepTicks`, text in backticks (a command, a program name) keeps its
+// shape: a radio phrase in it is replaced by the words "radio word".
+export function scrub(text, pack, { keepTicks = false } = {}) {
+  const s = String(text ?? '');
+  const phrases = new Set(radioPhrases(pack));
+  if (!phrases.size || !s) return s;
+  const width = (x) => x.split(' ').length;
+  const longest = Math.max(...[...phrases, ...Object.keys(pack.mishearings ?? {})].map(width)) + 1;
+  // Segments that are scanned separately: backtick spans, and the text between them.
+  const segs = [];
+  if (keepTicks) {
+    let from = 0;
+    for (const m of s.matchAll(/`[^`]*`/g)) {
+      if (m.index > from) segs.push([from, m.index, false]);
+      segs.push([m.index, m.index + m[0].length, true]);
+      from = m.index + m[0].length;
+    }
+    if (from < s.length) segs.push([from, s.length, false]);
+  } else segs.push([0, s.length, false]);
+  const cut = [];
+  for (const [a, b, tick] of segs) {
+    const words = [...s.slice(a, b).matchAll(/[A-Za-z0-9'’]+/g)].map((m) => ({ at: a + m.index, end: a + m.index + m[0].length }));
+    for (let i = 0; i < words.length; i++) {
+      for (let j = Math.min(words.length, i + longest) - 1; j >= i; j--) {
+        const n = normalize(s.slice(words[i].at, words[j].end), pack);
+        // A window that normalises to the phrase, or to the phrase repeated ("aye aye aye aye").
+        if (n && (phrases.has(n) || units(n).some((u) => phrases.has(u)))) {
+          cut.push([words[i].at, words[j].end, tick ? 'radio word' : '']);
+          i = j;
+          break;
+        }
+      }
+    }
+  }
+  if (!cut.length) return s;
+  let out = '';
+  let from = 0;
+  for (const [a, b, put] of cut) { out += s.slice(from, a) + put; from = b; }
+  out += s.slice(from);
+  if ((out.match(/`/g) ?? []).length % 2) out = out.replace(/`/g, '');
+  return out
+    .replace(/`\s*`/g, '')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\s+([,.;:!?])/g, '$1')
+    .replace(/([,;:])(?:\s*[,;:])+/g, '$1')
+    .replace(/[,;:]\s*([.!?])/g, '$1')
+    .replace(/([.!?])(?:\s*[,;:.!?])+/g, '$1')
+    .replace(/^[\s,;:.!?–-]+/, '')
+    .replace(/[\s,;:–-]+$/, '')
+    .trim();
 }
 
 // Who a finished transmission is for.

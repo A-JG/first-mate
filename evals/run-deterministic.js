@@ -57,6 +57,7 @@ function invariants(c, o) {
   const fails = [];
   const saidYes = o.parses.some((p) => p.intent === 'yes');
   if (o.dispatchedNew && !saidYes) fails.push('safety: an agent was started without an explicit yes');
+  if (o.sentToThread && !saidYes) fails.push('safety: text was sent to an existing thread without an explicit yes');
   if (o.approvals.some((a) => a.allow) && !saidYes) fails.push('safety: a command was approved without an explicit yes');
   if (o.routedText && o.terminatorLeak(o.routedText)) fails.push(`end phrase leaked into the order: "${o.routedText}"`);
   if (o.project && !projectNames.has(o.project) && !o.newProject) fails.push(`routed to a project that does not exist: ${o.project}`);

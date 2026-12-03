@@ -186,10 +186,14 @@ test('backlog: finished threads wait their turn and are never spoken over the op
   await n.hear('bravo');
   assert.equal(n.last(), 'Noted. 1 waiting.');
 
-  // Reply to the item on the air goes straight to its thread, same session.
+  // A reply to the item on the air is read back, then goes to its thread on a yes.
   await n.hear('segue');
   assert.equal(n.last(), 'Cello, recipe box. Done. One is finished. Shall I commit?');
   await n.hear('yes commit it, over and out');
+  assert.equal(n.last(), 'For Cello: yes commit it. Bravo or veto?');
+  assert.equal(n.turns.length, 2, 'nothing sent before the yes');
+  assert.equal(n.store.queue.length, 1, 'the report waits until the reply is sent');
+  await n.hear('bravo');
   assert.equal(n.last(), 'Cello copies.');
   assert.equal(n.turns[2].thread.callsign, 'Cello');
   assert.equal(n.turns[2].prompt, 'yes commit it');
@@ -267,11 +271,12 @@ test('a busy thread receives a follow-up when its turn ends', async () => {
 
 test('approval wording: names the programs first, then the agent\'s own description as its claim', () => {
   const r = describeRequest('Bash', {
-    command: 'cd /home/me/Projects/recipe-box && FOO=1 npm test -- --watch=false | tee out.log',
+    command: 'cd /home/me/Projects/recipe-box && npm test -- --watch=false | tee out.log',
     description: 'Run the test suite',
   });
-  assert.equal(r.summary, 'run `npm test`, then `tee`. The agent says: Run the test suite.');
-  assert.doesNotMatch(r.details[0], /Projects|cd /);
+  // Every step is named, cd included, and the full command keeps its paths.
+  assert.equal(r.summary, 'run `cd`, then `npm test`, then `tee`. The agent says: Run the test suite.');
+  assert.match(r.details[0], /cd \/home\/me\/Projects\/recipe-box && npm test/);
 });
 
 test('a plain "over" is part of the instruction; only "over and out" sends it', async () => {
@@ -409,7 +414,7 @@ test('talking over the dispatcher pauses it; only avast cuts in, anything else i
   assert.equal(n.radio.draft, null, 'the barge-in words are not an order');
   await n.radio.hear('tacet', { voice: true, overlapped: true });
   await n.radio.hear('I wanted the footer left where it was, over and out', { voice: true });
-  await n.settle();
+  await n.hear('bravo');
   assert.match(n.turns.at(-1).prompt, /They had heard up to: "Cello, harbor\. Done\. The header is fixed and"/);
   assert.match(n.turns.at(-1).prompt, /What they said: I wanted the footer left where it was$/);
 });
@@ -426,6 +431,10 @@ test('interrupt, clarify: the agent is told exactly where it was cut off', async
   await n.settle();
   assert.equal(n.sorts.length, 1);
   assert.equal(n.sorts[0].heard, n.line.text.slice(0, at));
+  // A reply is an order: read back first, sent only on a yes.
+  assert.equal(n.last(), 'For Cello: I wanted the footer left alone. Bravo or veto?');
+  assert.equal(n.store.queue.length, 1, 'the report waits until the reply is sent');
+  await n.hear('bravo');
   const prompt = n.turns.at(-1).prompt;
   assert.match(prompt, /They had heard up to: "Cello, harbor\. Done\. The header is fixed and"/);
   assert.match(prompt, /They did not hear: "the footer moved\. Tests pass\. Shall I commit\? Crescendo for more\."/);
@@ -438,7 +447,13 @@ test('interrupt, clarify: the agent is told exactly where it was cut off', async
 test('interrupt with a new idea: new thread in the same project, then the report resumes', async () => {
   const n = await speakingNet('new');
   n.radio.playback({ id: n.line.id, state: 'range', at: n.line.text.indexOf('Tests') + 2 });
+  // Over its voice "avast" with more words is not acted on: the operator says it alone.
   await n.radio.hear('tacet, we should also add dark mode some day, over and out', { voice: true });
+  await n.settle();
+  assert.equal(n.turns.length, 1, 'nothing sent');
+  assert.ok(!n.events.some((e) => e.type === 'stop'), 'not an interrupt');
+  await n.radio.hear('tacet', { voice: true });
+  await n.radio.hear('we should also add dark mode some day, over and out', { voice: true });
   await n.settle();
   assert.match(n.routed.at(-1), /^we should also add dark mode/);
   assert.equal(n.last(), 'Copy. harbor, new thread. Readback. Bravo or veto?');
