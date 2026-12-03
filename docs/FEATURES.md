@@ -27,6 +27,8 @@ flowchart LR
     router["Routing to project, thread, session<br/>and crew trade (Haiku): built"]:::built
     readback["Read-back and yes or no<br/>before any agent runs; anything<br/>else is asked again: built"]:::built
     approvals["Shell commands need a spoken yes;<br/>programs named before the agent's<br/>claim: built"]:::built
+    wrappers2["Approvals: catch the wrappers and pipes<br/>the risk heuristic misses (pkexec, nsenter,<br/>wget -O, curl into python): planned"]:::planned
+    confusables["Approvals: fold look-alike letters<br/>(Cyrillic, small capitals) in what is<br/>heard and spoken: planned"]:::planned
     backlog["Backlog of reports, parley,<br/>more grog, stow it, drop and<br/>weigh anchor: built"]:::built
     crew["Eight crew with trades and voices<br/>built"]:::built
     tts["Local pirate voices (Kokoro, Piper)<br/>built"]:::built
@@ -60,6 +62,8 @@ flowchart LR
   stt --> crosstalk
   speaker -.-> crosstalk
   readback --> backlog
+  wrappers2 -.-> approvals
+  confusables -.-> approvals
   router --> crew --> tts
   router --> newproj
   router --> sessions
@@ -92,6 +96,8 @@ flowchart LR
 | A misheard "avast" ("a vast", "uh-vast") while the First Mate is silent is ordinary words | built | `src/radio.js` (`#hear`, `#interruptRest`) | Unit tests and H5 spec test |
 | "Weigh anchor" (next) lifts a "drop anchor" hold, also one set during a report, and plays the next report | built | `src/radio.js` (`#command`) | Unit tests and H5 spec tests |
 | Spoken approval: every step named in order (cd included, paths kept, function bodies read, `$'…'` read as quoting), counted past three ("run 5 programs: ls, pwd, echo, rm, and one more"); a compound command (substitution, wrappers, control words, assignments, here-documents, redirects) still names its programs, the wrapped one too, or counts them past three, with what it can harm (deletes, moves, empties or overwrites home and system paths, formats a disk, deletes cluster or cloud resources, force-pushes, `git reset --hard`, writes to `~/.ssh`, dotfiles or `/etc`); inline code (`-c`, `-e`, `-E`, `-r`, `--eval`, `--print`, joined or with `=`), here-documents and `<` into an interpreter said as "code hidden inside it"; a program word with `$`, `{`, `*`, `?`, `[` or a backslash said as "a command whose program I can't name"; a line whose quotes or substitutions are never closed said as "a command I can't read in full", naming none of its programs but every harm word found in it, the line also read with its quotes taken out, up to three, then "and more"; compound lines end "Say more grog for all of it."; then the agent's claim, one sentence of at most 120 characters, only if it fits whole after the fullest wording of the command (it never shortens it); the whole headline at most 220 characters, past which the tail of the risk list is cut and the count stays; other tools' file paths, addresses and tool names kept in backticks | built | `src/brief.js` (`readShell`, `describeShell`, `claim`, `describeRequest`) | `test/rulings.test.js` (R9, R9b) with every command from both H4 reviews, unit and H5 spec tests; the harm list is heuristic and does not look inside scripts; not tried with a real agent asking to run a hostile command |
+| Approvals: wrappers and pipes the risk heuristic misses today are caught and named: `pkexec rm -rf /` is said as "run `pkexec`, which deletes files" without "runs as root" or `rm`; `nsenter -t 1 -m sh` as "run `nsenter`"; `wget -O- … \| python3` and `curl … \| python` without "runs code downloaded from the internet"; and similar | planned | `src/brief.js` (`WRAPPERS`, `AS_ROOT`, the download-and-run check) | Accepted as a heuristic for this merge (CPO ruling, 2026-12-03); until then the boundary is the read-back plus one yes per command, and "more grog" reads the whole command |
+| Approvals: Unicode look-alikes normalised: Cyrillic and Greek look-alikes, small capitals (`ᴀʏᴇ`) and similar confusables folded to plain letters in the approval wording and the yes forms, not only in the scrub of agents' text | planned | `src/prowords.js` (`fold`, `exactYes`), `src/brief.js` | Not built; the scrub of agents' text folds the listed Cyrillic and Greek letters and full-width letters only (CPO ruling, 2026-12-03) |
 | Network allow-list only on syntactically valid IPv4 and IPv6 addresses; pairing key, pairing code and approval-bridge secret compared in constant time, only as strings | built | `src/net.js`, `src/server.js` | `test/net.test.js`, `test/rulings.test.js` (R14) and H5 spec tests |
 | Traces keep transcript text and error messages only with `FIRSTMATE_TRACE_CONTENT=1`; otherwise a failed span records `error.type` only | built | `src/trace.js` (`fail`) | `test/rulings.test.js` (R12) and H5 spec tests |
 | Deterministic eval gate | built | `evals/run-deterministic.js` | `npm run eval:deterministic`, in CI |
