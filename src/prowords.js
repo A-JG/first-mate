@@ -282,7 +282,19 @@ export function fold(s, { ticks = true } = {}) {
 // With `keepTicks`, text in backticks (a command, a program name) keeps its
 // shape: the part of a radio phrase inside backticks is replaced by the words
 // "radio word", and the part outside them is removed.
-export function scrub(text, pack, { keepTicks = false } = {}) {
+// Taking a phrase out can join the words around it into another ("aye belay
+// aye"), so it is done again until nothing more comes out.
+export function scrub(text, pack, opts = {}) {
+  let s = String(text ?? '');
+  for (let pass = 0; pass < 32; pass++) {
+    const next = scrubOnce(s, pack, opts);
+    if (next === s) return s;
+    s = next;
+  }
+  return s;
+}
+
+function scrubOnce(text, pack, { keepTicks = false } = {}) {
   const s = String(text ?? '');
   const phrases = new Set(radioPhrases(pack));
   if (!phrases.size || !s) return s;
