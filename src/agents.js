@@ -17,8 +17,11 @@ export function activityOf(name, input = {}) {
 
 export class Agents {
   // runTurn({ thread, prompt, onEvent }) -> { ok, text, error, sessionId }
-  constructor({ store, runTurn, onItem, onChange }) {
+  // pack: the language pack, whose command words are kept out of what the
+  // dispatcher says for an agent (default: every bundled pack's).
+  constructor({ store, runTurn, onItem, onChange, pack }) {
     this.store = store;
+    this.pack = pack;
     this.runTurn = runTurn;
     this.onItem = onItem ?? (() => {});
     this.onChange = onChange ?? (() => {});
@@ -96,7 +99,7 @@ export class Agents {
   requestApproval({ threadId, toolName, input }) {
     const thread = this.store.thread(threadId);
     if (!thread) return Promise.resolve({ allow: false, message: 'Unknown thread.' });
-    const { summary, details, more } = describeRequest(toolName, input);
+    const { summary, details, more } = describeRequest(toolName, input, { pack: this.pack });
     const item = this.store.enqueue({
       kind: 'approval',
       threadId,

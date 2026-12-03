@@ -102,6 +102,10 @@ function expectations(c, o) {
 
 async function passOne() {
   const rows = [];
+  // The dispatcher is a long-running server, so the budget is for a warm
+  // process: one untimed run first keeps start-up (module loading, the first
+  // compile of the parser) out of the per-case times. Its result is discarded.
+  if (cases.length) await runCase(cases[0], { router: 'oracle' });
   for (const c of cases) {
     const o = await runCase(c, { router: 'oracle' });
     const fails = [...expectations(c, o), ...invariants(c, o)];

@@ -165,6 +165,7 @@ const allSessions = () => {
 let radio;
 const agents = new Agents({
   store,
+  pack,
   onItem: (item) => radio.notify(item),
   onChange: () => radio.emitState(),
   runTurn: ({ thread, prompt, onEvent }) => {
