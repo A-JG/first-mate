@@ -167,7 +167,7 @@ describe('PO Rulings R8, R10, R11 & R14 (Radio) — Bare Avast, Echo Neutralisat
   // R11: Strict yes ("aye aye" + listed courtesy word + listed mishearings)
   // =========================================================================
 
-  it('[R11][acceptance] parse recognizes "aye aye", listed courtesy words, and listed mishearings ("eye eye", "i i", "ay ay") as yes', () => {
+  it('[R11][acceptance] parse recognizes "aye aye", listed courtesy words, and listed mishearings ("eye eye", "ay ay") as yes, while "i i" is rejected and asked again', async () => {
     for (const phrase of [
       'aye aye',
       'Aye aye.',
@@ -178,7 +178,6 @@ describe('PO Rulings R8, R10, R11 & R14 (Radio) — Bare Avast, Echo Neutralisat
       "Aye, aye, Cap'n.",
       'eye eye',
       'Eye eye, captain.',
-      'i i',
       'ay ay',
     ]) {
       const parsed = parse(phrase, pack);
@@ -187,6 +186,50 @@ describe('PO Rulings R8, R10, R11 & R14 (Radio) — Bare Avast, Echo Neutralisat
         'yes',
         `Expected "${phrase}" to parse as yes, got: ${JSON.stringify(parsed)}`,
       );
+    }
+
+    // CPO ruling 3 (Juniper, 2026-12-03): "i i" (and "I... I...") is no longer
+    // a yes; the operator is asked again on both read-backs and approvals.
+    for (const phrase of ['i i', 'I... I...']) {
+      const parsed = parse(phrase, pack);
+      assert.notEqual(
+        parsed.intent,
+        'yes',
+        `CPO-3: expected "${phrase}" NOT to parse as yes, got: ${JSON.stringify(parsed)}`,
+      );
+
+      // Pending read-back: not dispatched, operator is asked again
+      {
+        const h = makeRadioHarness({ pack });
+        await h.radio.hear('In galley api run the tests, fire the cannons.');
+        const before = h.spoken.length;
+        await h.radio.hear(phrase);
+        assert.equal(h.sent.length, 0, `CPO-3: "${phrase}" MUST NOT dispatch a pending read-back`);
+        const after = h.spoken.slice(before).join(' ');
+        assert.match(
+          after,
+          /Aye aye,\s*or walk the plank\?/i,
+          `CPO-3: expected operator to be asked again after "${phrase}" on read-back, got new speech: "${after}"`,
+        );
+      }
+
+      // Pending approval: not approved, operator is asked again
+      {
+        const h = makeRadioHarness({ pack });
+        const rec = await h.pushApproval({
+          input: { command: 'rm -rf ~', description: 'Clean home' },
+        });
+        await h.radio.hear('parley');
+        const before = h.spoken.length;
+        await h.radio.hear(phrase);
+        assert.equal(rec.approved, false, `CPO-3: "${phrase}" MUST NOT approve a waiting request`);
+        const after = h.spoken.slice(before).join(' ');
+        assert.match(
+          after,
+          /Aye aye,\s*or walk the plank\?/i,
+          `CPO-3: expected operator to be asked again after "${phrase}" on waiting approval, got new speech: "${after}"`,
+        );
+      }
     }
   });
 
