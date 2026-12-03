@@ -16,7 +16,6 @@ export const LINES = {
   movedBack: '{callsign} moved to the back.',
   cleared: '{callsign} is cleared.',
   denied: '{callsign} denied.',
-  deniedWithNote: '{callsign} denied, with your note.',
   noted: 'Noted.',
   signedOff: '{callsign} signed off.',
   giveReply: 'Give {callsign} your reply, then say {end}.',

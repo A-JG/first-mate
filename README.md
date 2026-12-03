@@ -109,8 +109,8 @@ This is a design note for anyone changing it.
 | Say | It does |
 |---|---|
 | **fire the cannons** (or **over and out**) | Ends your order and sends it. Nothing is sent until you say it, so you can pause and speak in pieces. A plain "over" inside your order is just a word. |
-| **aye aye** | Yes: confirm a read-back, approve a request, acknowledge a report. It must be the whole utterance (one courtesy word is fine: "aye aye, captain"); "aye", "affirmative" or "aye aye you" are not a yes. While a read-back waits, nothing else confirms it: any other words are asked again ("Aye aye, or walk the plank?"). |
-| **walk the plank** / **belay that** | No: scrap a read-back or what you are dictating, or deny a request. "Belay that, use yarn instead, fire the cannons" denies and says why, or corrects a read-back. |
+| **aye aye** | Yes: confirm a read-back, approve a request, acknowledge a report. Only these forms count: "aye aye"; with one courtesy word ("aye aye, captain"); a listed mishearing ("eye eye", "I, I"); any of those followed, after a full stop, by "Thank you.". "Aye", "affirmative", "aye aye aye aye", "aye aye, fire the cannons" or "Aye aye! Bye bye." are not a yes and are asked again. While a read-back waits, nothing else confirms it: any other words are asked again ("Aye aye, or walk the plank?"). |
+| **walk the plank** / **belay that** | No: scrap a read-back or what you are dictating, or deny a request. "Belay that, use yarn instead, fire the cannons" denies the request at once, then reads back "use yarn instead" and sends it to the agent on **aye aye**; it also corrects a read-back. |
 | **parley** | Hear the next waiting report. |
 | **more grog** | One more detail from the report on the air. |
 | **parrot** | Say that again. |
@@ -127,7 +127,7 @@ This is a design note for anyone changing it.
 
 ### Interrupting
 
-While First Mate is speaking, it only listens for **avast**, said on its own. Its own voice coming back through the mic is recognised first and ignored, and First Mate never reads out command words or end phrases from what an agent wrote, so it cannot say "avast" or "aye aye" for an agent. Nothing else heard over its voice is acted on, including "avast" with more words after it: a command word is not carried out, an order is not started or sent, even with "fire the cannons" on the end, and the words are shown greyed out in the ship's log. That goes for you, for anyone talking nearby, and for its own voice if the mic picks it up. If you start with a word like "wait", "hang on" or "sorry", First Mate pauses for a moment so you can say "avast"; that word only pauses, it does not cut in, and if nothing more comes the report carries on where it paused. Saying "avast" stops it at once and notes exactly where you cut in. Then say what you need:
+While First Mate is speaking, it only listens for **avast**, said on its own. Its own voice coming back through the mic is recognised first and ignored. Before it reads out what an agent wrote, First Mate removes the command words and end phrases, their listed mishearings and sound-alikes ("eye aye", "ayeaye"), so an agent cannot get it to say "avast" or "aye aye"; a sound-alike that is not on the list can slip through, which is why the echo check comes first. Nothing else heard over its voice is acted on, including "avast" with more words after it: a command word is not carried out, an order is not started or sent, even with "fire the cannons" on the end, and the words are shown greyed out in the ship's log. That goes for you, for anyone talking nearby, and for its own voice if the mic picks it up. If you start with a word like "wait", "hang on" or "sorry", First Mate pauses for a moment so you can say "avast"; that word only pauses, it does not cut in, and if nothing more comes the report carries on where it paused. Saying "avast" stops it at once and notes exactly where you cut in. Then say what you need:
 
 - **A clarification or question about that work** is read back ("For Kraken: … Aye aye, or walk the plank?") and goes to that agent on your yes, along with what you had heard and what you had not heard yet.
 - **A new idea** becomes a new thread, in the same project unless you name another. Once it is confirmed or scrapped, First Mate goes back to the report from the sentence you interrupted.
@@ -141,9 +141,10 @@ Agents report in a short spoken block: a headline first, details on **more grog*
 
 Agents may edit files in their project freely. Running commands, or anything outside the project, comes to you as a spoken approval: "Kraken, galley api. Asks leave to run npm test. The agent says: Run the test suite. Aye aye, or walk the plank?" What runs comes first, every step of it, `cd` included:
 
-- Up to three programs are named in order: "run cd, then curl, then sh". Four or more are counted: "run 5 programs: ls, pwd, echo, rm, and one more", ending "Say more grog for all of it." A program given by path keeps its path ("run /tmp/payload/ls").
-- A command that hides what runs (`$(…)` or backticks, `bash -c`, `eval`, `sudo`, `env`, `xargs`, `if`/`for`, `FOO=1 …`, a redirect other than to `/dev/null`) is called "a compound command", with what it can harm where First Mate can see it: "run a compound command that writes to ~/.ssh/authorized_keys", "… that runs as root and deletes files".
-- Then the agent's own description, as its claim, cut to one sentence of at most 120 characters, with the ship's articles taken out.
+- Up to three programs are named in order: "run cd, then curl, then sh". Four or more are counted: "run 5 programs: ls, pwd, echo, rm, and one more". A program given by path keeps its path ("run /tmp/payload/ls"). Risky ones are said plainly: "run git push, which force-pushes".
+- A command with more going on (`$(…)` or backticks, `sudo`, `env`, `xargs`, `timeout`, `nohup`, `if`/`for`, `X=1 …`, a here-document, a redirect other than to `/dev/null`) is "a compound command". It still names its programs, the wrapped one too, or counts them past three, with what it can harm where First Mate can see it: "run a compound command using timeout and kubectl delete, which deletes cluster or cloud resources", "… using echo, which writes to your SSH folder at ~/.ssh/authorized_keys". Code passed inline (`python3 -c`, `node --eval`, a here-document, `sh < file`) is "code hidden inside it"; a program word First Mate cannot read (`$CMD`, `{rm,-rf,~}`) is "a command whose program I can't name". These lines end "Say more grog for all of it."
+- Then the agent's own description, as its claim, cut to one sentence of at most 120 characters, with the ship's articles taken out. The whole headline stays under 220 characters; past that the programs are counted.
+- Other requests keep their names: "change the file /etc/cron.d/job", "fetch a page from example.com", "use the tool search from github".
 
 **More grog** reads out the full command. See [SECURITY.md](SECURITY.md) for exactly what is said and its limits.
 
@@ -171,6 +172,7 @@ The same page works at <http://localhost:7373> on the computer, where you can ty
 | `sttModel` | `small.en` | Whisper model. `base.en` is faster but less accurate; `medium.en` is slower but more accurate. |
 | `permissionMode` | `acceptEdits` | Claude Code permission mode for agents. |
 | `allowedTools` | `[]` | Commands agents may run without asking, for example `["Bash(npm test:*)"]`. |
+| `autoAdvance` | `false` | After you answer a report or approval, go straight on to the next one. It waits until a device that plays speech has connected: with none, First Mate cannot tell its own echo or a second "aye aye" from your answer, so it never moves on to an approval by itself. |
 | `name` | the computer's hostname | What this computer is called when another dispatcher links to it. |
 | `peers` | `[]` | Other computers' dispatchers, by hand. Most people use `npm run peer -- add` instead. |
 | `speech` | `true` | `false` skips speech recognition and the voice, for a computer that only runs work for a hub. |
