@@ -23,6 +23,8 @@ export const LINES = {
   hintNext: 'Say {next} to hear what is waiting.',
   nothingWaiting: 'Nothing waiting.',
   nothingMore: 'Nothing more waiting.',
+  nothingReported: 'Finished, with nothing to report.',
+  allHint: 'Say {more} for all of it.',
   awaitingApproval: '{callsign} is waiting on approval. {yesNo}',
   copies: '{callsign} copies.',
   direct: 'For {callsign}: {text}. {yesNo}',

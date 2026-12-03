@@ -10,10 +10,11 @@
 // accumulates until it ends with "over and out". A plain "over" is just a word.
 //
 // While the dispatcher is speaking, the only thing it listens for is the
-// interrupt word ("avast"). That stops playback and remembers where; what the
-// operator says next is sorted (a reply to that agent, a new thread, or carry
-// on) and the interrupted report picks up again afterwards.
-import { parse, address, leading, normalize } from './prowords.js';
+// interrupt word ("avast") said on its own. That stops playback and remembers
+// where; what the operator says next is sorted (a reply to that agent, a new
+// thread, or carry on) and read back, and the interrupted report picks up
+// again afterwards.
+import { parse, address, leading, normalize, scrub } from './prowords.js';
 import { LINES } from './lines.js';
 import { withSpan, captureContent } from './trace.js';
 
@@ -354,11 +355,44 @@ export class Radio {
     return j.ended ? j.body : null;
   }
 
+  // The whole utterance is the interrupt word (a courtesy word, a repeat or a
+  // phantom "thank you" allowed): "Avast!", "avast, captain".
+  #bareInterrupt(text) {
+    const p = parse(text, this.pack);
+    return p.intent === 'interrupt' && !p.ended;
+  }
+
   // `overlapped`: the utterance began or ran while the dispatcher was speaking.
   async #hear(text, { voice = false, overlapped = false } = {}) {
     if (!text) return;
 
     const join = Boolean(this.draft); // continues a transmission already under way
+    if (voice && (this.paused || overlapped || this.speaking())) {
+      // Its own voice coming back through the mic: carry on as if nothing
+      // happened. Checked first, so its own "avast" or "aye aye" never acts.
+      if (this.#isEcho(text)) {
+        this.heard = { echo: true };
+        if (!this.draft && !this.crosstalk) this.#unpause();
+        return;
+      }
+      // Over its voice only a bare "avast" acts; nothing said with it runs.
+      if (this.#bareInterrupt(text)) {
+        this.#clearCrosstalk();
+        this.heard = { interrupt: true };
+        this.out({ type: 'heard', text, join });
+        return this.#interrupt(true);
+      }
+      // Heard over the dispatcher: shown greyed out, never acted on.
+      this.out({ type: 'heard', text, join: false, ignored: 'spoken over the First Mate' });
+      this.heard = { ignored: true };
+      // A barge-in cue ("wait", or "avast" with more words after it) keeps
+      // playback paused a moment, so the operator can say "avast" on its own.
+      if (this.crosstalk || this.#bargeIn(text) || this.#interruptRest(text) !== null) return this.#holdCrosstalk(text);
+      this.#unpause();
+      return;
+    }
+
+    // Typed, or spoken while the dispatcher is quiet.
     const rest = this.#interruptRest(text);
     if (rest !== null) {
       this.#clearCrosstalk();
@@ -367,20 +401,6 @@ export class Radio {
       this.#interrupt(!rest);
       if (!rest) return;
       text = rest;
-    } else if (voice && (this.paused || overlapped || this.speaking())) {
-      // Its own voice coming back through the mic: carry on as if nothing happened.
-      if (this.#isEcho(text)) {
-        this.heard = { echo: true };
-        if (!this.draft && !this.crosstalk) this.#unpause();
-        return;
-      }
-      // Heard over the dispatcher: shown greyed out, never acted on.
-      this.out({ type: 'heard', text, join: false, ignored: 'spoken over the First Mate' });
-      this.heard = { ignored: true };
-      // A barge-in cue (or more words after one) keeps playback paused a moment.
-      if (this.crosstalk || this.#bargeIn(text)) return this.#holdCrosstalk(text);
-      this.#unpause();
-      return;
     } else {
       this.out({ type: 'heard', text, join });
     }
@@ -516,12 +536,13 @@ export class Radio {
 
   // ---- commands (a whole utterance that is a proword) ----
   async #command(intent) {
+    // "next" ("parley", "weigh anchor") always lifts a hold ("drop anchor"),
+    // whether the hold was set while idle, while a report was on the air, or
+    // while a read-back waits for its answer.
+    if (intent === 'next') this.held = false;
     // Waiting on a read-back only yes and no act; "repeat" says it again.
     // Every other command word is answered by asking yes or no again.
     if (this.#awaitingYesNo() && !['yes', 'no', 'repeat'].includes(intent)) return this.say(this.#t('yesNo'));
-    // "next" ("parley", "weigh anchor") always lifts a hold ("drop anchor"),
-    // whether the hold was set while idle or while a report was on the air.
-    if (intent === 'next') this.held = false;
     switch (intent) {
       case 'repeat':
         return this.say(this.lastSaid || this.#t('nothingToRepeat'));
@@ -558,7 +579,7 @@ export class Radio {
         const line = item.brief.details[this.detail];
         if (!line) return this.say(this.#t('endOfReport'));
         this.detail += 1;
-        return this.say(line, { itemId: item.id });
+        return this.say(this.#agentText(line, item) || this.#t('endOfReport'), { itemId: item.id });
       }
       if (intent === 'skip') {
         this.store.toBack(item.id);
@@ -596,6 +617,7 @@ export class Radio {
 
     if (this.mode === 'confirming') {
       const raw = `${this.pending.raw}\nCorrection from the operator: ${body}`;
+      if (this.pending.reply) return this.#readBackReply(this.pending.reply.item, this.pending.thread, raw, this.pending.reply.context);
       return this.#route(raw, this.pending.thread?.callsign, this.pending.create, this.pending.near);
     }
 
@@ -639,17 +661,9 @@ export class Radio {
           this.current = null;
           return this.#route(said, null, 'thread', thread?.project);
         }
-        this.interrupted = null;
-        this.store.remove(item.id);
-        this.agents.send(thread, this.#withContext(said, it, item));
-        this.tone('sent');
-        return this.#closeCurrent(this.#t('copies', { callsign: cs }));
       }
-
-      this.store.remove(item.id);
-      this.agents.send(thread, said);
-      this.tone('sent');
-      return this.#closeCurrent(this.#t('copies', { callsign: cs }));
+      // A reply is an order like any other: read back, sent only on "aye aye".
+      return this.#readBackReply(item, thread, said, it);
     }
 
     // New instruction. Leaves any item on the air where it is in the backlog;
@@ -708,8 +722,28 @@ export class Radio {
     return this.say(this.#t('readback', { where, readback }));
   }
 
+  // A reply to a report waits for yes or no. The report stays in the backlog
+  // until the reply is sent; "walk the plank" goes back to it.
+  #readBackReply(item, thread, said, context) {
+    this.current = null;
+    this.mode = 'confirming';
+    this.pending = {
+      raw: said, thread, instruction: context ? this.#withContext(said, context, item) : said,
+      reply: { item, context },
+    };
+    return this.say(this.#t('direct', { callsign: thread?.callsign ?? this.#callsign(item), text: said }));
+  }
+
   async #dispatch() {
     const { pending } = this;
+    if (pending.reply) {
+      this.pending = null;
+      this.interrupted = null;
+      this.store.remove(pending.reply.item.id);
+      this.agents.send(pending.thread, pending.instruction);
+      this.tone('sent');
+      return this.#closeCurrent(this.#t('copies', { callsign: pending.thread.callsign }));
+    }
     if (!pending.thread && !pending.project) return this.say(this.#t('tellProject'));
     if (!pending.thread && pending.project.isNew) {
       try {
@@ -756,11 +790,22 @@ export class Radio {
     this.mode = 'briefing';
     const who = this.#t('who', { callsign: thread?.callsign ?? 'Unknown', project: this.#spoken(thread) });
     if (item.kind === 'approval') {
-      return this.say(this.#t('approval', { who, headline: item.brief.headline }), { itemId: item.id });
+      // Too many programs to name: say how to hear every one.
+      const all = item.brief.more ? ` ${this.#t('allHint')}` : '';
+      return this.say(this.#t('approval', { who, headline: `${this.#agentText(item.brief.headline, item)}${all}` }), { itemId: item.id });
     }
     const more = item.brief.details.length ? ` ${this.#t('moreHint')}` : '';
-    const ask = item.brief.ask ? ` ${item.brief.ask}` : '';
-    return this.say(`${who} ${item.brief.headline}${ask}${more}`, { itemId: item.id });
+    const headline = this.#agentText(item.brief.headline, item) || this.#t('nothingReported');
+    const ask = item.brief.ask ? this.#agentText(item.brief.ask, item) : '';
+    return this.say(`${who} ${headline}${ask ? ` ${ask}` : ''}${more}`, { itemId: item.id });
+  }
+
+  // Text an agent wrote, made safe to say: the pack's command words and end
+  // phrases are removed, so the First Mate never says them for an agent. In an
+  // approval the program names (in backticks) are the dispatcher's own reading
+  // of the command and stay; the agent's claim around them is scrubbed.
+  #agentText(rich, item) {
+    return scrub(rich, this.pack, { keepTicks: item?.kind === 'approval' });
   }
 
   #spoken(thread) {

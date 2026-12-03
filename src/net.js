@@ -125,10 +125,11 @@ export class Pairing {
     return this.code && Date.now() < this.expires ? { code: this.code, expires: this.expires } : null;
   }
 
-  // One use only; five wrong guesses burn the code.
+  // One use only; five wrong guesses burn the code. Only a string is a code;
+  // spaces and dashes a person types between the digits are ignored.
   redeem(code) {
     if (!this.current()) return false;
-    if (sameSecret(String(code ?? '').replace(/\D/g, ''), this.code)) {
+    if (typeof code === 'string' && sameSecret(code.replace(/[\s-]/g, ''), this.code)) {
       this.code = null;
       return true;
     }

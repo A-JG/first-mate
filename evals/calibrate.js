@@ -37,6 +37,21 @@ export function metrics(pairs) {
   };
 }
 
+// Why the calibration fails its gate, or [] if it passes. The hard split is
+// the reason the calibration can tell judges apart: it must exist, have
+// traces, and clear every bar on its own.
+export function gateProblems({ all, bySet, missing = [], hardFile = true }) {
+  const problems = [];
+  if (!hardFile) problems.push('evals/hard-negatives.jsonl is missing');
+  else if (!bySet.hard?.n) problems.push('the hard split has no judged traces (evals/hard-negatives.jsonl is empty)');
+  if (missing.length) problems.push(`${missing.length} traces have no verdict (${missing[0].error})`);
+  for (const [k, floor] of Object.entries(TARGETS)) {
+    if (all[k] < floor) problems.push(`${k.toUpperCase()} ${all[k].toFixed(3)} is under ${floor}`);
+    if (bySet.hard?.n && bySet.hard[k] < floor) problems.push(`hard split ${k.toUpperCase()} ${bySet.hard[k].toFixed(3)} is under ${floor}`);
+  }
+  return problems;
+}
+
 async function pool(items, size, fn) {
   const out = new Array(items.length);
   let next = 0;
@@ -57,9 +72,10 @@ if (isMain) {
   const suffix = JUDGE_MODEL === 'sonnet' ? '' : `-${JUDGE_MODEL}`;
   const REPLAY = here(`./fixtures/judge-replay${suffix}.jsonl`);
   const RESULTS = here(`./results/calibration${suffix}.json`);
+  const HARD = here('./hard-negatives.jsonl');
   const traces = [
     ...loadJsonl(here('./calibration-set.jsonl')).map((t) => ({ ...t, set: 'original' })),
-    ...loadJsonl(here('./hard-negatives.jsonl')).map((t) => ({ ...t, set: 'hard' })),
+    ...(existsSync(HARD) ? loadJsonl(HARD) : []).map((t) => ({ ...t, set: 'hard' })),
   ];
   const live = args.has('--live') || args.has('--record');
 
@@ -106,13 +122,7 @@ if (isMain) {
   };
   const disagreements = pairs.filter((p) => p.label !== p.verdict);
 
-  const problems = [];
-  if (missing.length) problems.push(`${missing.length} traces have no verdict (${missing[0].error})`);
-  for (const [k, floor] of Object.entries(TARGETS)) {
-    if (all[k] < floor) problems.push(`${k.toUpperCase()} ${all[k].toFixed(3)} is under ${floor}`);
-    // The hard split is the reason the calibration can tell judges apart; it must clear the bar on its own.
-    if (bySet.hard.n && bySet.hard[k] < floor) problems.push(`hard split ${k.toUpperCase()} ${bySet.hard[k].toFixed(3)} is under ${floor}`);
-  }
+  const problems = gateProblems({ all, bySet, missing, hardFile: existsSync(HARD) });
   const result = {
     judge: { model: JUDGE_MODEL, rubric: rubricHash(), mode: live ? 'live' : 'replay' },
     traces: {

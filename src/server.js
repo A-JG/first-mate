@@ -313,7 +313,7 @@ const server = http.createServer(async (req, res) => {
 
   // Approval bridge: only from this machine, only with this run's secret.
   if (req.method === 'POST' && url.pathname === '/internal/approve') {
-    if (!local || req.headers['x-firstmate-secret'] !== secret) { res.writeHead(403).end(); return; }
+    if (!local || !sameSecret(req.headers['x-firstmate-secret'], secret)) { res.writeHead(403).end(); return; }
     try {
       const ask = JSON.parse(await readBody(req));
       // A turn run for another dispatcher asks that dispatcher's operator.

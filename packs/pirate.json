@@ -3,7 +3,7 @@
   "terminators": ["fire the cannons", "over and out"],
   "courtesy": ["over", "matey", "captain"],
   "commands": {
-    "yes": ["aye aye", "aye", "affirmative"],
+    "yes": ["aye aye"],
     "no": ["walk the plank", "belay that", "belay", "scratch that", "negative"],
     "next": ["parley", "weigh anchor"],
     "more": ["more grog"],

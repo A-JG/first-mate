@@ -96,11 +96,11 @@ export class Agents {
   requestApproval({ threadId, toolName, input }) {
     const thread = this.store.thread(threadId);
     if (!thread) return Promise.resolve({ allow: false, message: 'Unknown thread.' });
-    const { summary, details } = describeRequest(toolName, input);
+    const { summary, details, more } = describeRequest(toolName, input);
     const item = this.store.enqueue({
       kind: 'approval',
       threadId,
-      brief: { headline: summary, details, ask: null },
+      brief: { headline: summary, details, ask: null, ...(more ? { more: true } : {}) },
       toolName,
     });
     return new Promise((resolve) => {
