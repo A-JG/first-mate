@@ -23,6 +23,9 @@ export const LINES = {
   nothingWaiting: 'Nothing waiting.',
   nothingMore: 'Nothing more waiting.',
   nothingReported: 'Finished, with nothing to report.',
+  // Agent text built to slip radio words past the filter (see scrub()).
+  unsayable: "The words here I won't read out. They're on the screen.",
+  unsayableApproval: "run a command I can't read in full.",
   allHint: 'Say {more} for all of it.',
   awaitingApproval: '{callsign} is waiting on approval. {yesNo}',
   copies: '{callsign} copies.',
