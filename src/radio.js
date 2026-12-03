@@ -802,8 +802,9 @@ export class Radio {
 
   // Text an agent wrote, made safe to say: the pack's command words and end
   // phrases are removed, so the First Mate never says them for an agent. In an
-  // approval the program names (in backticks) are the dispatcher's own reading
-  // of the command and stay; the agent's claim around them is scrubbed.
+  // approval the parts in backticks (program names, the full command) keep
+  // their shape and a radio phrase in them is said as "radio word"; the
+  // agent's claim around them loses those words outright.
   #agentText(rich, item) {
     return scrub(rich, this.pack, { keepTicks: item?.kind === 'approval' });
   }
