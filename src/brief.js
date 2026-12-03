@@ -500,12 +500,13 @@ function analyze(command, depth = 0, { salvage = true } = {}) {
   // warned about too. Only risks are taken from that reading, never programs;
   // a false warning is the safe direction.
   // Three readings, since a quote or backslash may split a word or join two
-  // ("m\"v\"", "~/\"/.ssh\""): with them as spaces, with them taken out, and
-  // taken out with every substitution bracket read as a step break (so code
-  // nested deeper than is followed, or after a "case x)", is read too).
+  // ("m\"v\"", "~/.s\"s\"h"): with them taken out, taken out with every
+  // substitution bracket read as a step break (so code nested deeper than is
+  // followed, or after a "case x)", is read too), and with them as spaces.
+  // The joined readings come first: only three risks are said.
   if (salvage && reasons.has('unbalanced')) {
     const gone = raw.replace(/['"\\]/g, '');
-    for (const text of [raw.replace(/['"`\\]/g, ' '), gone.replace(/`/g, ''), gone.replace(/[$<>]\(|[`()]/g, ' ; ')]) {
+    for (const text of [gone.replace(/`/g, ''), gone.replace(/[$<>]\(|[`()]/g, ' ; '), raw.replace(/['"`\\]/g, ' ')]) {
       risks.push(...analyze(text, depth, { salvage: false }).risks);
     }
   }
