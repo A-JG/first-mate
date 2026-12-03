@@ -89,7 +89,8 @@ const AS_ROOT = new Set(['sudo', 'doas', 'su', 'runuser']);
 // Shell grammar: the word after one of these is a program.
 const CONTROL = new Set(['if', 'then', 'else', 'elif', 'fi', 'while', 'until', 'do', 'done', 'esac', 'coproc', '{', '}', '(', ')', '!']);
 // Shell grammar whose step names no program at all.
-const CONTROL_STEP = new Set(['for', 'select', 'case', 'function', '[[', ']]']);
+// (`function name` is followed by its body, which is read like any other step.)
+const CONTROL_STEP = new Set(['for', 'select', 'case', '[[', ']]']);
 // Interpreters: given code inline (-c, -e, --eval ...), on standard input (<,
 // a here-document or a here-string), they run code nobody sees in the headline.
 const INTERPRETER = /^(?:(?:ba|z|da|k|fi|c|tc|a|mk|yash|rbash|lk)?sh|python[0-9.]*|pypy[0-9.]*|node|nodejs|perl[0-9.]*|ruby|irb|php[0-9.]*|deno|bun|osascript|pwsh|powershell|lua[0-9.]*|luajit|Rscript|R|tclsh|wish|julia|guile|racket|elixir|erl|ghci|runghc|swift|kotlin|scala|groovy|jshell)$/;
@@ -158,6 +159,14 @@ export function readShell(command) {
     const ch = src[i];
     const next = src[i + 1];
     if (q === "'") { raw += ch; if (ch === "'") q = null; else word += ch; continue; }
+    // $'…' (ANSI-C quoting): a backslash escapes the next character, a quote too.
+    if (q === "$'") {
+      raw += ch;
+      if (ch === "'") { q = null; continue; }
+      if (ch === '\\' && next) { word += next; raw += next; i++; continue; }
+      word += ch;
+      continue;
+    }
     if (q === '"') {
       raw += ch;
       if (ch === '"') { q = null; continue; }
@@ -166,6 +175,7 @@ export function readShell(command) {
       word += ch;
       continue;
     }
+    if (ch === '$' && next === "'") { q = "$'"; quoted = true; raw += "$'"; i++; continue; }
     if (ch === "'" || ch === '"') { q = ch; quoted = true; raw += ch; continue; }
     if (ch === '\\' && next) {
       if (next === '\n') { i++; continue; } // a line continuation
@@ -174,7 +184,17 @@ export function readShell(command) {
     if (ch === '`') { marks.add('substitution'); word += ch; raw += ch; continue; }
     if ((ch === '$' || ch === '<' || ch === '>') && next === '(') { marks.add('substitution'); word += ch + next; raw += ch + next; i++; continue; }
     // A subshell or a function body: grammar, and a step boundary.
-    if (ch === '(' || ch === ')') { endStep(); marks.add('control'); continue; }
+    if (ch === '(' || ch === ')') {
+      endWord();
+      // "name()" or "function name()" defines a function: the name is not run
+      // there, and the body after it is read as steps of its own.
+      const define = ch === '(' && /^[ \t]*\)/.test(src.slice(i + 1))
+        && (cur.words.length === 1 || (cur.words.length === 2 && cur.words[0] === 'function' && cur.raws[0] === 'function'));
+      if (define) { cur = fresh(); i = src.indexOf(')', i); }
+      endStep();
+      marks.add('control');
+      continue;
+    }
     if (ch === '\n') {
       endStep();
       for (const doc of waiting) {
@@ -233,21 +253,27 @@ export function readShell(command) {
   }
   endStep();
   if (q) marks.add('unbalanced');
+  if (substitutions(src).open) marks.add('unbalanced');
   return { steps, marks, writes, docs };
 }
 
 // The code inside $( ), ` `, <( ) and >( ), outside single quotes.
+// `open` is set when one of them is never closed.
 function substitutions(src) {
   const out = [];
+  let open = false;
   let q = null;
   for (let i = 0; i < src.length; i++) {
     const ch = src[i];
     if (q === "'") { if (ch === "'") q = null; continue; }
+    if (q === "$'") { if (ch === '\\') i++; else if (ch === "'") q = null; continue; }
     if (ch === '\\') { i++; continue; }
+    if (ch === '$' && src[i + 1] === "'" && !q) { q = "$'"; i++; continue; }
     if (ch === "'" && !q) { q = "'"; continue; }
     if (ch === '"') { q = q === '"' ? null : '"'; continue; }
     if (ch === '`') {
       const end = src.indexOf('`', i + 1);
+      if (end < 0) open = true;
       out.push(src.slice(i + 1, end < 0 ? src.length : end));
       i = end < 0 ? src.length : end;
       continue;
@@ -259,10 +285,12 @@ function substitutions(src) {
         if (src[j] === '(') depth++;
         else if (src[j] === ')' && --depth === 0) break;
       }
+      if (j >= src.length) open = true;
       out.push(src.slice(i + 2, j));
       i = j;
     }
   }
+  out.open = open;
   return out;
 }
 
@@ -319,6 +347,8 @@ function analyze(command, depth = 0) {
       const name = w[i];
       if (ASSIGN.test(name) && !/^\W/.test(r[i])) { reasons.add('environment'); i++; continue; }
       if (CONTROL_STEP.has(name) && !/^['"]/.test(r[i])) { reasons.add('control'); i = w.length; break; }
+      // "function name { body; }": the name is defined, not run; the body is read.
+      if (name === 'function' && r[i] === 'function') { reasons.add('control'); i += 2; continue; }
       if (CONTROL.has(name) && !/^['"]/.test(r[i])) { reasons.add('control'); i++; continue; }
       if (OPAQUE.test(r[i]) && name !== '[') { reasons.add('opaque'); add(null, wrappedRole()); i = w.length; break; }
       const base = basename(name);
@@ -431,6 +461,9 @@ function render(a, { count = false, brief = false } = {}) {
   const names = count || ran.length > 3
     ? (counted === 1 && ran.length ? ` using ${said(ran[0])}` : counted ? ` of ${counted === 1 ? 'one program' : `${counted} programs`}${among}` : '')
     : (named.length ? ` using ${list(named.map(said))}` : '');
+  // Quotes or a substitution never closed: what was found is not the whole of
+  // it, so no part of it is named as if it were.
+  if (a.reasons.has('unbalanced')) return `run a command I can't read in full${which}.`;
   if (a.reasons.has('opaque')) return `run a command whose program I can't name${names.replace(/^ using/, ', along with').replace(/^ of/, ', one of')}${which}.`;
   if (!total) return `run a compound command with no program${which}.`;
   return `run a compound command${names}${which}.`;
@@ -489,15 +522,21 @@ export function describeRequest(toolName, input = {}, { pack } = {}) {
     const says = c ? ` The agent says: ${c}${/[.!?…]$/.test(c) ? '' : '.'}` : '';
     const full = cmd.trim().replace(/\s*\n\s*/g, '; ').replace(/`/g, "'");
     const details = full ? [`In full: \`${full.length > 600 ? `${full.slice(0, 600)}\`, and more on the screen` : `${full}\``}`] : [];
-    const fits = (s) => s.length <= HEADLINE_MAX - (more ? MORE_HINT_ROOM : 0);
-    let summary = `${shell.summary}${says}`;
-    for (const form of shell.forms) {
-      if (fits(summary)) break;
-      more = true;
-      summary = `${form}${says}`;
+    const fits = (s, m = more) => s.length <= HEADLINE_MAX - (m ? MORE_HINT_ROOM : 0);
+    // R9: the agent's claim never costs a fact. The fullest wording of the
+    // command that fits on its own is chosen first; the claim is added only if
+    // it fits whole beside it, and is otherwise left out.
+    let summary = null;
+    for (const form of [shell.summary, ...shell.forms]) {
+      const m = more || form !== shell.summary;
+      if (fits(form, m)) { summary = form; more = m; break; }
     }
-    if (!fits(summary)) summary = shell.forms.at(-1);
-    if (!fits(summary)) summary = `${summary.slice(0, HEADLINE_MAX - MORE_HINT_ROOM - 1).replace(/\s+\S*$/, '')}…`;
+    if (summary === null) {
+      more = true;
+      summary = `${shell.forms.at(-1).slice(0, HEADLINE_MAX - MORE_HINT_ROOM - 1).replace(/\s+\S*$/, '')}…`;
+    }
+    if (says && fits(`${summary}${says}`)) summary = `${summary}${says}`;
+    else if (says) more = true;
     return { summary, details, more };
   }
   const name = (s) => said(String(s));
