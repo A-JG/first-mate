@@ -247,6 +247,14 @@ export function readShell(command) {
       redirect = op.includes('>') ? '>' : '<';
       continue;
     }
+    // A comment runs to the end of the line, and a quote, backtick or
+    // backslash in it means nothing to bash. Read as words, two such quotes
+    // in two comments would pair up and hide every line between them; the
+    // line is not read as if it were whole.
+    if (ch === '#' && !word && !raw && !quoted) {
+      const eol = src.indexOf('\n', i);
+      if (/['"`\\]|\$\(/.test(src.slice(i, eol < 0 ? src.length : eol))) marks.add('unbalanced');
+    }
     if (/\s/.test(ch)) { endWord(); continue; }
     word += ch;
     raw += ch;

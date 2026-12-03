@@ -114,3 +114,31 @@ test('H4 r4 finding 1: avast never picks up an approval line nobody reported on 
     assert.deepEqual(n.approvals, []);
   } finally { restore(); }
 });
+
+// ---- Finding 2: quotes in # comments never swallow the lines between them ----
+
+const unread = (command) => describeRequest('Bash', { command });
+const UNREAD = /^run a command I can't read in full[,.]/;
+
+test('H4 r4 finding 2: paired quotes in comments make the line unreadable, with the risks of every step', () => {
+  const cases = [
+    ["git status # don't worry\nsudo tee ~/.ssh/authorized_keys\nmkfs /dev/sda\nmv ~/.ssh /tmp/x\n# it's clean", [/runs as root/, /formats a disk|SSH folder|moves `~\/\.ssh`/]],
+    ["git status # don't worry\npython3 -c \"import shutil; shutil.rmtree('/home')\"\n# it's clean", []],
+    ['git status # fix "alpha\nmv ~/.ssh /tmp/x\n# beta"', [/moves `~\/\.ssh`/]],
+    ['ls # a `b\nrm -rf ~\n# c`', [/deletes files/]],
+    ['ls # a \\\nrm -rf ~', [/deletes files/]],
+  ];
+  for (const [command, risks] of cases) {
+    const r = unread(command);
+    assert.match(r.summary, UNREAD, command);
+    assert.doesNotMatch(r.summary, /`git status`|`ls`/, command);
+    assert.equal(r.more, true, command);
+    for (const re of risks) assert.match(r.summary, re, command);
+  }
+  // A comment with no quotes in it is read as before.
+  assert.equal(unread('git status # check it').summary, 'run `git status`.');
+  assert.match(unread('ls # list\nrm -rf ~').summary, /deletes files/);
+  // A # inside a word or in quotes is not a comment.
+  assert.doesNotMatch(unread("curl http://x.example/#a'b'").summary, UNREAD);
+  assert.doesNotMatch(unread("echo \"# don't\"; ls").summary, UNREAD);
+});
