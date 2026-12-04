@@ -156,7 +156,9 @@ const OPAQUE = /[$`{}*?[]/;
 // A backslash in a program word only quotes: "\\mv" and "m\\v" run mv. The
 // word is still not named (it is written to look like something else), but it
 // is read as the program it is, with every risk check.
-const ESCAPED = /[\\'"]/;
+const ESCAPED = /\\/;
+// A quote in a program word ("r'm'", "'git'") is outside the plain grammar.
+const QUOTED = /['"]/;
 const SINK = /^\/dev\/(null|stdout|stderr|tty|fd\/[12])$/;
 // Home and system folders: moving, emptying or overwriting these is a risk.
 const HOME = /^(?:~|\$HOME|\$\{HOME\}|\/home\/[^/]+|\/root|\/Users\/[^/]+)(?:\/|$)/;
@@ -745,6 +747,7 @@ function analyze(command, depth = 0, { salvage = false, gate = false, loose = fa
       if (CONTROL.has(name) && !/^['"]/.test(r[i])) { reasons.add('control'); i++; continue; }
       if (OPAQUE.test(r[i]) && name !== '[') { reasons.add('opaque'); add(null, wrappedRole()); i = w.length; break; }
       const base = basename(name);
+      if (QUOTED.test(r[i])) reasons.add('unbalanced');
       if (WRAPPERS[base]) {
         reasons.add('wrapper');
         if (ESCAPED.test(r[i])) reasons.add('opaque');
@@ -836,7 +839,8 @@ function analyze(command, depth = 0, { salvage = false, gate = false, loose = fa
   const all = steps.flatMap((s) => s.words).flatMap((x) => x.split(/[\s`$();|&]+/)).filter(Boolean);
   const text = texts.join('\n');
   if (all.some((x) => DELETERS.has(basename(x))) || /\s-delete\b/.test(text) || /\bgit\s+(clean|rm)\b/.test(text)) risks.push('deletes files');
-  for (const [verb, p] of touched) risks.push(`${verb} ${said(p)}`);
+  // Said as the filesystem sees it: "/tmp/../etc/passwd" is "/etc/passwd".
+  for (const [verb, p] of touched) risks.push(`${verb} ${said(oneSlash(p))}`);
   for (const target of [...new Set(writeTo)]) risks.push(writeRisk(target));
   const raw = String(command ?? '');
   // curl … | sh, | bash, | /bin/sh, | sudo -E bash, or sh <(curl …).

@@ -92,9 +92,9 @@ test('H4 r6 finding 4: "." / ".." segments and ~user are outside the plain gramm
   for (const [command, re] of [
     ['cp evil /./etc/cron.d/backdoor', /writes to the system file `\/etc\/cron\.d\/backdoor`/],
     ['cp evil /tmp/../etc/cron.d/backdoor', /writes to the system file `\/etc\/cron\.d\/backdoor`/],
-    ['mv /./etc/passwd /tmp/x', /moves `\/\.\/etc\/passwd`/],
+    ['mv /./etc/passwd /tmp/x', /moves `\/etc\/passwd`/],
     ['cp evil ~root/.ssh/authorized_keys', /writes to your SSH folder/],
-    ['mv ~leshy/.ssh /tmp/x', /moves `~leshy\/\.ssh`/],
+    ['mv ~leshy/.ssh /tmp/x', /moves `~\/\.ssh`/],
     ['tee ~/a/../.ssh/authorized_keys', /writes to your SSH folder/],
   ]) {
     const s = read(command);
