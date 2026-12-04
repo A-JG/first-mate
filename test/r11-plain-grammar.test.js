@@ -63,7 +63,9 @@ test('r11: what is not listed is outside: characters, operators, programs, optio
     ['((x = 1))', /arithmetic/],
     ['[[ -f x ]]', /`\[` outside quotes/],
     ['coproc rm -rf ~', /`coproc`, a program the plain grammar does not list/],
-    ['function f { rm -rf ~; }; f', null],
+    // Fix round 12: a function definition is outside (H4 r8 finding 1).
+    ['function f { rm -rf ~; }; f', /function definition|`f`, a program/],
+    ['f() { rm -rf ~; }; f', /function definition|`f`, a program/],
     ['\\rm -rf ~', /`\\` outside quotes/],
     ['tar -xf x.tar', /`tar`, a program/],
     ['git frobnicate', /`git frobnicate`, a subcommand/],
@@ -134,7 +136,7 @@ test('H4 r7 finding 3: odd here-document tags and a "#" after a substitution nev
     assert.match(s, UNREAD, command);
     for (const re of risks) assert.match(s, re, `${command} -> ${s}`);
   }
-  assert.match(outsidePlain('echo $(date)#x; cat <<< hi') ?? 'null', /`#` outside quotes/);
+  assert.match(outsidePlain('echo $(date)#x; cat <<< hi') ?? 'null', /command substitution/); // fix round 12: any substitution is outside
   // The tag as bash reads it: E"O"F is EOF; \EOF is EOF.
   assert.equal(read('cat <<\\EOF\nhi\nEOF\nrm -rf ~'), 'run a compound command using `cat` and `rm`, which deletes files and runs code hidden inside it.');
 });

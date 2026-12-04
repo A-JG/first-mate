@@ -165,8 +165,8 @@ test('H4 r4 finding 3: case, a comment, a here-document or a double quote inside
   const quoted = unread('echo "$(echo \'a"b\')"; sudo mkfs /dev/sda; tee ~/.ssh/authorized_keys; echo "$(echo \'c"d\')"').summary;
   assert.match(quoted, UNREAD);
   for (const re of [/runs as root/, /formats a disk/, /SSH folder/]) assert.match(quoted, re);
-  // Plain substitutions are read as before.
-  assert.match(unread('echo $(rm -rf ~/Projects)').summary, /^run a compound command using `echo` and `rm`, which .*deletes files/);
+  // Fix round 12: every substitution is outside (H4 r8 finding 2), its risks said.
+  assert.match(unread('echo $(rm -rf ~/Projects)').summary, /^run a command I can't read in full.*deletes files/);
   assert.match(unread("echo \"$(date +'%Y')\"; ls").summary, UNREAD);
 });
 
