@@ -2,7 +2,7 @@
 import { basename, join } from 'node:path';
 import { readdirSync, readFileSync } from 'node:fs';
 import { scrub } from './prowords.js';
-import { WRAPPERS, wrapped, check, hereTag } from './plain.js';
+import { WRAPPERS, wrapped, check, hereTag, readOptions } from './plain.js';
 
 // When no pack is given, an agent's claim is cleaned of the radio words of
 // every bundled pack, so it is safe whichever one the dispatcher speaks.
@@ -102,7 +102,8 @@ const COMPOUND_OPEN = new Set(['{', 'if', 'for', 'while', 'until', 'case', 'sele
 const INTERPRETER = /^(?:(?:ba|z|da|k|fi|c|tc|a|mk|yash|rbash|lk)?sh|python[0-9.]*|pypy[0-9.]*|node|nodejs|perl[0-9.]*|ruby|irb|php[0-9.]*|deno|bun|osascript|pwsh|powershell|lua[0-9.]*|luajit|Rscript|R|tclsh|wish|julia|guile|racket|elixir|erl|ghci|runghc|swift|kotlin|scala|groovy|jshell)$/;
 // -c / -e / -E / -r / -p, alone, in a group or with the code joined on
 // ("-c'import os'"); --eval / --print / --command / --exec, alone or "=code".
-const INLINE_FLAG = /^(?:-[a-zA-Z]*[ceErp]|--(?:eval|print|command|exec)(?:=|$)|eval$)/;
+// Matches INLINE in src/plain.js: -c -e -E -p -r -m --eval --print, and run.
+const INLINE_FLAG = /^(?:-[a-zA-Z]*[ceErpm]|--(?:eval|print|command|exec)(?:=|$)|eval$|run$)/;
 const EVAL = new Set(['eval', 'source', '.', 'trap']);
 const SUBCOMMAND = /^(git|npm|npx|pnpm|yarn|docker|cargo|go|uv|pip|pip3|gh|cf|wrangler|kubectl|systemctl|brew|apt|apt-get|dnf|pacman|helm|terraform|tofu)$/;
 const DELETERS = new Set(['rm', 'rmdir', 'unlink', 'shred', 'srm', 'wipe']);
@@ -435,32 +436,12 @@ const ordinal = (n) => (n === 1 ? 'one more' : `${n} more`);
 
 // Where cp, mv, install and ln put things: -t DIR / --target-directory DIR
 // (or "=DIR", or joined on, "-tDIR"), else the last operand. `files` are the
-// other operands, with option values taken out.
-// (install -C is --compare: it takes no value.)
-const VALUE_OPTS = { cp: 'S', mv: 'S', ln: 'S', install: 'Smog' };
+// other operands. Read from the plain grammar's option table (readOptions),
+// loosely: an abbreviation ("--t=DIR", "--target DIR") is read as GNU reads it.
 function operands(base, args) {
-  const files = [];
-  let target = null;
-  for (let k = 0; k < args.length; k++) {
-    const x = args[k];
-    if (x === '--') { files.push(...args.slice(k + 1)); break; }
-    if (/^--target-directory(=|$)/.test(x)) { target = x.includes('=') ? x.slice(x.indexOf('=') + 1) : args[++k]; continue; }
-    if (/^--(suffix|mode|owner|group)$/.test(x)) { k++; continue; }
-    if (/^--/.test(x)) continue;
-    if (/^-./.test(x)) {
-      const letters = x.slice(1);
-      for (let p = 0; p < letters.length; p++) {
-        const takes = letters[p] === 't' || (VALUE_OPTS[base] ?? '').includes(letters[p]);
-        if (!takes) continue;
-        const value = p < letters.length - 1 ? letters.slice(p + 1) : args[++k];
-        if (letters[p] === 't') target = value;
-        break;
-      }
-      continue;
-    }
-    files.push(x);
-  }
-  if (target != null) return { target, files };
+  const { opts, operands: files } = readOptions(base, args, { loose: true });
+  const t = opts.find((x) => x.name === '-t' || x.name === '--target-directory');
+  if (t) return { target: t.value, files };
   return { target: files.length >= 2 ? files.at(-1) : null, files: files.length >= 2 ? files.slice(0, -1) : files };
 }
 
@@ -580,6 +561,13 @@ function analyze(command, depth = 0, { salvage = false, gate = false, loose = fa
         if (!WRAPPERS[base]) reasons.add('outside');
         if (unknown) reasons.add('outside'); // an option the table does not know
         if (code != null) readCode(loose ? [code, ...w.slice(rest)].join(' ') : code);
+        // su / runuser -- -c CODE: the words after "--" go to the shell
+        // (outside the grammar, but read for its risk words).
+        if ((base === 'su' || base === 'runuser') && code == null) {
+          const d = w.indexOf('--', i + 1);
+          const c = d < 0 ? -1 : w.findIndex((x, k) => k > d && /^-[a-zA-Z]*c$/.test(x));
+          if (c >= 0 && w[c + 1] != null) readCode(loose ? w.slice(c + 1).join(' ') : w[c + 1]);
+        }
         i = at;
         // GNU parallel: with no command before ":::", each word after it is a
         // command line of its own ("parallel ::: 'mv ~/.ssh /tmp/x'").
@@ -635,6 +623,19 @@ function analyze(command, depth = 0, { salvage = false, gate = false, loose = fa
       }
     }
     if (base === 'git' && (sub === 'clean' || sub === 'rm')) risks.push('deletes files');
+    // Options as the plain grammar's tables read them (loosely: "--har" is
+    // "--hard", "--force-w" is "--force-with-lease", Go's "--destroy" is
+    // "-destroy"), so the risk words and the grammar cannot drift apart.
+    {
+      const read = readOptions(base, args, { loose: true });
+      const has = (...names) => read.opts.some((x) => names.includes(x.name));
+      if (base === 'git' && read.sub === 'reset' && has('--hard', '--merge', '--keep')) risks.push('throws away uncommitted work');
+      if (base === 'git' && read.sub === 'push' && (has('-f', '--force', '--force-with-lease', '--mirror', '-d', '--delete') || read.operands.some((x) => x.startsWith('+') || x.startsWith(':')))) risks.push('force-pushes');
+      if (['terraform', 'tofu'].includes(base) && (read.sub === 'destroy' || has('-destroy'))) risks.push('deletes cluster or cloud resources');
+      if (base === 'find' && has('-delete')) risks.push('deletes files');
+      // curl -o FILE, sort -o FILE: a write like any other.
+      if (['curl', 'sort'].includes(base)) for (const x of read.opts) if (['-o', '--output'].includes(x.name) && x.value) writeTo.push(x.value);
+    }
     if (base === 'find') {
       // Every -exec clause runs a command of its own, read like any other.
       for (const clause of findClauses(args)) {
@@ -692,7 +693,7 @@ function analyze(command, depth = 0, { salvage = false, gate = false, loose = fa
   const raw = String(command ?? '');
   // curl … | sh, | bash, | /bin/sh, |& sh, | sudo -u root bash, | env sh:
   // a shell anywhere in a later part of the pipeline; or sh <(curl …).
-  if (/\b(curl|wget)\b/.test(raw) && /\|&?[^;&|\n]*?(?:^|[\s/])(?:ba|z|da|k|a|mk)?sh(?=$|[\s;&|)])|\b(ba|z|da|k)?sh\s+<\(/.test(raw)) risks.push('runs code downloaded from the internet');
+  if (/\b(curl|wget)\b/.test(raw) && /\|&?[ \t]*\n?[^;&|\n]*?(?:^|[\s/])(?:ba|z|da|k|a|mk)?sh(?=$|[\s;&|)])|\b(ba|z|da|k)?sh\s+<\(/.test(raw)) risks.push('runs code downloaded from the internet');
   if (all.some((x) => ['chmod', 'chown', 'chgrp'].includes(basename(x)))) risks.push('changes file permissions');
   if (/\bgit\b[^\n]*\spush\b[^\n]*\s(-f\b|-[a-zA-Z]*f\b|--force\b|--force-with-lease\b|\+\S)/.test(text)) risks.push('force-pushes');
   if (/\bgit\b[^\n]*\sreset\b[^\n]*\s--hard\b/.test(text)) risks.push('throws away uncommitted work');

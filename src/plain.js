@@ -19,68 +19,236 @@ import { basename } from 'node:path';
 // ---- tokens ----
 // Characters a word may have outside quotes.
 export const WORD_CHARS = 'A-Z a-z 0-9 _ @ % + = : , . / ~ -';
-const WORD = /^[A-Za-z0-9_@%+=:,./~-]$/;
+// The tokenizer reads these tables themselves (WORD_CHARS, OPERATORS,
+// REDIRECTS), so what SECURITY.md lists is what is taken.
+const WORD = new RegExp(`^[${WORD_CHARS.split(' ').join('')}]$`);
 // What separates the steps of a line.
 export const OPERATORS = [';', '&&', '||', '|', 'newline'];
 // Redirects, each to a plain word (no quotes): N is one digit, written on
 // with no space ("2>/dev/null"); "N>&M" joins two streams.
 export const REDIRECTS = ['<', '>', '>>', 'N<', 'N>', 'N>>', '>&M', 'N>&M', '<<TAG', '<<-TAG'];
-// A here-document tag: a plain word, quoted whole or not at all.
-const TAG = /^(-)?(?:([A-Za-z0-9_]+)|'([A-Za-z0-9_]+)'|"([A-Za-z0-9_]+)")(?=[ \t\n;|&<>]|$)/;
 // What a here-document body may not have in it: a quote, a backslash, a
 // backtick or a `$` (no expansion of any kind, so nothing in it runs).
 const ODD_BODY = /['"\\`$]/;
 
 // ---- programs ----
 // Programs that run nothing they are given, whatever their arguments, except
-// as listed: `subcommands`, the only subcommands taken (the first argument;
-// anything else, an option before it included, is outside: a plugin or an
-// alias could be any program); `outside`, arguments that run a program or
-// code of their own ("git -c core.pager=…", "npm exec"): the argument itself,
-// or with its value joined on ("-cX", "--exec=X").
+// as listed. Each has its options, spelled in full (no abbreviation: GNU and
+// git take "--t" for "--target-directory" and "--har" for "--hard", so an
+// abbreviation is outside, as is any option not listed): `flags`, short
+// options with no value (alone or in a cluster, "-rf"); `opts`, short options
+// that take one (joined on, "-n5", or the next word); `longFlags`, long
+// options with no value; `long`, long options that take one ("=X" or the
+// next word); `longOptional`, long options whose value comes only after "="
+// ("--color=auto"); `numeric`: "-5" is an option ("head -5"); `signals`:
+// "-KILL" is one (kill); `go`: options are Go-style, "-name" and "--name"
+// the same option, a value after "=" or as the next word, "=true"/"=false"
+// for a flag. `leading`: options only before the first other word (echo,
+// printf: what follows is printed). `operands`: at most this many other
+// words (xxd and uniq write to a second one). `subcommands`: the only
+// subcommands taken (the first word after the program's own `global`
+// options), each with its own options as above (a plugin or an alias could
+// be any program). `outside`: arguments that run a program or code of their
+// own, or write somewhere the read-back does not say ("git -c
+// core.pager=…", "sort -o FILE"): the argument itself, or with its value
+// joined on ("-cX", "--exec=X"). The risk words (src/brief.js) read options
+// from these same tables (readOptions), so the two cannot drift.
+const o = (flags = '', opts = '', longFlags = '', long = '', more = {}) => ({
+  flags, opts, longFlags: longFlags.split(' ').filter(Boolean), long: long.split(' ').filter(Boolean), ...more,
+});
+const lopt = (s) => ({ longOptional: s.split(' ') });
+const GREP = o('EFGPivwxclLnhHoqsrRZzabIUT', 'efmABC', 'extended-regexp fixed-strings basic-regexp perl-regexp ignore-case invert-match word-regexp line-regexp count files-with-matches files-without-match line-number with-filename no-filename only-matching quiet silent no-messages recursive dereference-recursive null null-data text byte-offset initial-tab',
+  'regexp file max-count after-context before-context context include exclude exclude-dir label', { numeric: true, ...lopt('color colour') });
+const SUMS = o('bctwz', '', 'binary check tag text quiet status strict warn zero ignore-missing');
+const MKFS = o('Vqv', 'tLb', '', 'type label');
+const CARGO_BUILD = o('qv', 'pj', 'release all-features no-default-features workspace all-targets verbose quiet locked offline frozen lib bins tests', 'package features target bin example jobs profile');
+const GO_BUILD = o('', '', 'v x a n race work trimpath', 'tags ldflags gcflags mod p asmflags buildmode', { go: true });
+const GO_TEST = o('', '', 'v x a n race work trimpath short failfast json cover benchmem', 'tags ldflags gcflags mod p run bench count timeout cpu parallel skip covermode coverpkg benchtime', { go: true });
+const KN = (flags = '', opts = '', longFlags = '', long = '') => o(`A${flags}`, `n${opts}`, `all-namespaces ${longFlags}`, `namespace context ${long}`);
+const HN = (flags = '', opts = '', longFlags = '', long = '') => o(flags, `n${opts}`, longFlags, `namespace ${long}`);
+const TF = (flags, long) => o('', '', `input lock no-color compact-warnings json ${flags}`, `var var-file target parallelism lock-timeout ${long}`, { go: true });
+const TF_SUBS = {
+  plan: TF('destroy refresh-only refresh detailed-exitcode', ''), apply: TF('auto-approve destroy refresh-only refresh', ''),
+  destroy: TF('auto-approve refresh', ''), init: TF('upgrade reconfigure migrate-state get', 'backend-config'), validate: TF('', ''),
+  fmt: TF('recursive check diff', ''), output: TF('raw', ''), show: TF('', ''), state: TF('', ''), import: TF('', ''), version: TF('', ''),
+};
 export const PROGRAMS = {
   // reading and printing
+  ls: o('alhRtrSdF1iAGgnopsuUvXcmx', '', 'all almost-all human-readable recursive reverse directory classify inode size numeric-uid-gid group-directories-first full-time no-group',
+    'ignore hide', lopt('color sort time format time-style block-size indicator-style')),
+  cat: o('AbeEnstTuv', '', 'show-all number-nonblank number squeeze-blank show-ends show-tabs show-nonprinting'),
+  echo: o('neE', '', '', '', { leading: true }),
   // printf -v and test -v / -R take a variable name, and bash evaluates an
   // array subscript in it ("a[$(…)]"): outside.
-  ls: {}, cat: {}, echo: {}, printf: { outside: ['-v'] }, pwd: {}, cd: {}, true: {}, false: {}, test: { outside: ['-v', '-R'] }, sleep: {},
-  head: {}, tail: {}, wc: {}, grep: {}, egrep: {}, fgrep: {}, rg: { outside: ['--pre'] }, cut: {}, tr: {},
-  sort: { outside: ['--compress-program'] }, uniq: {}, diff: {}, cmp: {}, comm: {}, file: {}, stat: {}, du: {}, df: {},
-  date: {}, whoami: {}, id: {}, uname: {}, hostname: {}, which: {}, basename: {}, dirname: {}, realpath: {}, readlink: {},
-  tree: {}, jq: {}, seq: {}, tac: {}, nl: {}, paste: {}, fold: {}, md5sum: {}, sha1sum: {}, sha256sum: {}, base64: {},
-  xxd: {}, od: {}, strings: {}, ps: {}, free: {}, uptime: {}, kill: {}, mkdir: {}, touch: {},
+  printf: o('', '', '', '', { leading: true, outside: ['-v'] }),
+  pwd: o('LP'), cd: o('LPe'), true: o(), false: o(),
+  // test: its operators.
+  test: { operators: ['-e', '-f', '-d', '-s', '-r', '-w', '-x', '-n', '-z', '-L', '-h', '-b', '-c', '-p', '-S', '-t', '-g', '-u', '-k', '-O', '-G', '-N', '-eq', '-ne', '-lt', '-le', '-gt', '-ge', '-nt', '-ot', '-ef', '-a', '-o'], numeric: true, outside: ['-v', '-R'] },
+  sleep: o(),
+  head: o('qvz', 'nc', 'quiet silent verbose zero-terminated', 'lines bytes', { numeric: true }),
+  tail: o('fFqvz', 'ncs', 'quiet silent verbose zero-terminated retry', 'lines bytes sleep-interval pid', { numeric: true, ...lopt('follow') }),
+  wc: o('clmwL', '', 'bytes chars lines words max-line-length'),
+  grep: GREP, egrep: GREP, fgrep: GREP,
+  rg: o('iSswvlcnNFxuUoLHqz', 'egtTmABCjM', 'ignore-case smart-case case-sensitive word-regexp invert-match files-with-matches count line-number no-line-number fixed-strings line-regexp unrestricted only-matching follow with-filename no-filename quiet hidden files no-ignore json vimgrep no-heading heading null',
+    'regexp glob iglob type type-not max-count after-context before-context context threads max-columns max-depth', { outside: ['--pre'] }),
+  cut: o('sz', 'bcfd', 'complement only-delimited zero-terminated', 'bytes characters fields delimiter output-delimiter'),
+  tr: o('cCdst', '', 'complement delete squeeze-repeats truncate-set1'),
+  // -o / --output FILE: said as a write to FILE (src/brief.js).
+  sort: o('bdfghiMnRrVcCsuz', 'ktSTo', 'ignore-leading-blanks dictionary-order ignore-case general-numeric-sort human-numeric-sort numeric-sort random-sort reverse stable unique zero-terminated version-sort check month-sort',
+    'key field-separator buffer-size parallel temporary-directory output', { outside: ['--compress-program'] }),
+  uniq: o('cdDiuz', 'fsw', 'count repeated ignore-case unique zero-terminated', 'skip-fields skip-chars check-chars', { operands: 1, ...lopt('all-repeated group') }),
+  diff: o('uqsiwbBNarpEy', 'UC', 'brief report-identical-files ignore-case ignore-all-space ignore-space-change ignore-blank-lines recursive new-file text side-by-side unified', 'context exclude', lopt('color')),
+  cmp: o('blsq', 'in', 'print-bytes verbose silent quiet', 'ignore-initial bytes'),
+  comm: o('123iz', '', 'check-order nocheck-order zero-terminated', 'output-delimiter'),
+  file: o('bLhiNzk', 'fF', 'brief mime mime-type mime-encoding dereference no-dereference keep-going'),
+  stat: o('LftZ', 'c', 'dereference file-system terse', 'format printf'),
+  du: o('ahsckxLPHbmS0D', 'dBt', 'all human-readable summarize total apparent-size one-file-system dereference bytes si count-links null', 'max-depth block-size threshold exclude', lopt('time')),
+  df: o('ahHiklPT', 'tBx', 'all human-readable si inodes local portability print-type total', 'type exclude-type block-size', lopt('output')),
+  // date -s / --set set the clock: not listed.
+  date: o('uR', 'dfr', 'utc universal rfc-email', 'date file reference', lopt('iso-8601 rfc-3339')),
+  whoami: o(), id: o('ugGnrza'), uname: o('asnrvmpio', '', 'all kernel-name nodename kernel-release kernel-version machine processor hardware-platform operating-system'),
+  // hostname NAME sets the host name: no other word.
+  hostname: o('sfiIdA', '', 'short fqdn ip-address all-ip-addresses domain', '', { operands: 0 }),
+  which: o('as'), basename: o('az', 's', 'multiple zero', 'suffix'), dirname: o('z', '', 'zero'),
+  realpath: o('eEmsqLPz', '', 'canonicalize-existing canonicalize-missing strip no-symlinks quiet logical physical zero', 'relative-to relative-base'),
+  readlink: o('fenmqsvz', '', 'canonicalize canonicalize-existing canonicalize-missing no-newline quiet silent verbose zero'),
+  // tree -o FILE writes one: not listed.
+  tree: o('adfilpsughDFrtvUCnAQNx', 'LPI', 'dirsfirst noreport'),
+  jq: o('rcnsSjeCMa', '', 'raw-output compact-output null-input slurp sort-keys join-output exit-status color-output monochrome-output ascii-output tab raw-input', 'indent'),
+  seq: o('w', 'fs', 'equal-width', 'format separator', { numeric: true }),
+  tac: o('br', 's', 'before regex', 'separator'), nl: o('p', 'bvinws'),
+  paste: o('sz', 'd', 'serial zero-terminated', 'delimiters'), fold: o('bs', 'w', 'bytes spaces', 'width'),
+  md5sum: SUMS, sha1sum: SUMS, sha256sum: SUMS,
+  base64: o('di', 'w', 'decode ignore-garbage', 'wrap', { operands: 1 }),
+  // xxd INFILE OUTFILE writes the second.
+  xxd: o('rpuie', 'cglso', '', '', { operands: 1 }),
+  od: o('bcdfiloxv', 'AjNtSw'), strings: o('afw', 'nte'),
+  ps: o('aeAfFlHjLTwxZM', 'oOpuUgGtC', 'forest', 'sort format'),
+  free: o('bkmghltwv', 'sc', 'human mega giga kilo bytes total wide'), uptime: o('ps', '', 'pretty since'),
+  kill: o('lL', 'sn', '', '', { numeric: true, signals: true }),
+  mkdir: o('pv', 'm', 'parents verbose', 'mode'), touch: o('acmh', 'dtr', 'no-create no-dereference', 'date reference'),
   // changing files and disks (each has its harm words)
-  rm: {}, rmdir: {}, unlink: {}, shred: {}, cp: {}, mv: {}, ln: {}, install: {}, chmod: {}, chown: {}, chgrp: {},
-  tee: {}, dd: {}, truncate: {}, mkfs: {}, 'mkfs.ext4': {}, 'mkfs.xfs': {}, 'mkfs.btrfs': {}, 'mkfs.vfat': {},
-  mke2fs: {}, mkswap: {}, wipefs: {},
+  rm: o('rRfivdI', '', 'recursive force verbose dir one-file-system no-preserve-root preserve-root'),
+  rmdir: o('pv', '', 'parents verbose ignore-fail-on-non-empty'), unlink: o(),
+  shred: o('fuvxz', 'ns', 'force verbose exact zero', 'iterations size', lopt('remove')),
+  cp: o('aRrfiInPLHsldpuvxbT', 'tS', 'archive recursive force interactive no-clobber parents dereference no-dereference symbolic-link link verbose one-file-system no-target-directory strip-trailing-slashes remove-destination attributes-only',
+    'target-directory suffix', lopt('preserve no-preserve reflink sparse backup update')),
+  mv: o('fintuvbT', 'tS', 'force interactive no-clobber verbose no-target-directory strip-trailing-slashes', 'target-directory suffix', lopt('backup update')),
+  ln: o('sfinvrbTPL', 'tS', 'symbolic force interactive no-dereference verbose relative no-target-directory logical physical', 'target-directory suffix', lopt('backup')),
+  install: o('bCcDdpsvT', 'gmotS', 'compare directory preserve-timestamps strip verbose no-target-directory', 'group mode owner target-directory suffix', lopt('backup')),
+  // chmod -x, -w, -rwx …: a mode, not an option.
+  chmod: o('RcfvrwxXst', '', 'recursive changes silent quiet verbose no-preserve-root preserve-root', 'reference'),
+  chown: o('RcfvhHLP', '', 'recursive changes silent quiet verbose dereference no-dereference no-preserve-root preserve-root', 'reference from'),
+  chgrp: o('RcfvhHLP', '', 'recursive changes silent quiet verbose dereference no-dereference no-preserve-root preserve-root', 'reference'),
+  tee: o('aip', '', 'append ignore-interrupts', '', lopt('output-error')),
+  dd: o(), truncate: o('co', 'sr', 'no-create io-blocks', 'size reference'),
+  mkfs: MKFS, 'mkfs.ext4': MKFS, 'mkfs.xfs': MKFS, 'mkfs.btrfs': MKFS, 'mkfs.vfat': MKFS, mke2fs: MKFS, mkswap: MKFS,
+  wipefs: o('afnq', 'ot', 'all force no-act quiet', 'offset types'),
   // the network
-  // -K / --config read options from a file (an output path among them)
-  curl: { outside: ['-K', '--config'] },
+  // -K / --config read options from a file; -o / -O and the like write one.
+  // -o / --output FILE: said as a write to FILE (src/brief.js reads it from
+  // this table).
+  curl: o('sSLfIivkN', 'XHmAeuwro', 'silent show-error location fail head include verbose insecure compressed globoff no-buffer', 'request header max-time connect-timeout user-agent referer user write-out retry range output',
+    { outside: ['-K', '--config', '-O', '--remote-name', '--output-dir', '-D', '--dump-header', '-c', '--cookie-jar'] }),
   // tools with subcommands
   git: {
-    subcommands: ['status', 'diff', 'log', 'show', 'add', 'commit', 'push', 'pull', 'fetch', 'checkout', 'switch', 'restore',
-      'branch', 'merge', 'rebase', 'reset', 'stash', 'tag', 'rm', 'mv', 'clean', 'remote', 'blame', 'grep', 'init',
-      'cherry-pick', 'revert', 'rev-parse', 'ls-files', 'describe', 'shortlog', 'reflog'],
+    subcommands: {
+      status: o('sbuvz', '', 'short branch long verbose', '', lopt('porcelain untracked-files ignored')),
+      diff: o('pRwbz', 'U', 'cached staged stat name-only name-status no-color patch numstat shortstat summary ignore-all-space ignore-space-change no-index exit-code quiet minimal', '', lopt('color word-diff unified')),
+      log: o('p', 'n', 'oneline graph all stat name-only name-status patch no-merges merges first-parent reverse follow abbrev-commit no-color', 'author since until grep max-count skip', { numeric: true, ...lopt('decorate color date pretty format abbrev') }),
+      show: o('sp', '', 'stat name-only name-status patch no-patch oneline quiet', '', lopt('color pretty format')),
+      add: o('AunfvN', '', 'all update dry-run force verbose intent-to-add no-all'),
+      commit: o('aqsvn', 'mF', 'all amend quiet signoff verbose no-verify allow-empty no-edit dry-run', 'message file author date'),
+      push: o('fuqvnd', '', 'force tags all delete set-upstream dry-run quiet verbose no-verify follow-tags prune atomic', '', lopt('force-with-lease')),
+      pull: o('qv', '', 'no-rebase ff-only no-ff ff quiet verbose autostash all tags prune', '', lopt('rebase')),
+      fetch: o('aqvpt', '', 'all prune quiet verbose tags no-tags dry-run force unshallow', 'depth'),
+      checkout: o('fqm', 'bB', 'force quiet detach merge ours theirs'),
+      switch: o('fqd', 'cC', 'detach force discard-changes quiet', 'create force-create'),
+      restore: o('SWq', 's', 'staged worktree quiet ours theirs', 'source'),
+      branch: o('adDmMrvlfqc', 'u', 'all delete move remotes verbose list force show-current merged no-merged copy', 'set-upstream-to sort contains'),
+      merge: o('qv', 'm', 'no-ff ff-only ff squash abort continue no-edit quiet verbose no-verify no-commit', 'message'),
+      rebase: o('q', '', 'continue abort skip quiet autosquash autostash no-autosquash root', 'onto'),
+      reset: o('q', '', 'soft mixed hard keep merge quiet'),
+      stash: o('uqk', 'm', 'include-untracked keep-index quiet all staged', 'message'),
+      tag: o('adlf', 'm', 'annotate delete list force', 'message sort'),
+      rm: o('rfqn', '', 'cached force quiet dry-run'), mv: o('fnkv', '', 'force dry-run verbose'),
+      clean: o('dfxXnq', 'e', 'force dry-run quiet', 'exclude'),
+      remote: o('v', '', 'verbose'), blame: o('lswcfpe', 'L'),
+      grep: o('ilvwcEFPhHnq', 'e', 'ignore-case line-number count files-with-matches name-only untracked cached'),
+      init: o('q', 'b', 'bare quiet', 'initial-branch'),
+      'cherry-pick': o('nxs', 'm', 'continue abort skip no-commit'), revert: o('n', 'm', 'continue abort skip no-commit no-edit'),
+      'rev-parse': o('q', '', 'show-toplevel git-dir verify is-inside-work-tree show-prefix absolute-git-dir quiet', '', lopt('short abbrev-ref')),
+      'ls-files': o('mocdizt', '', 'modified others cached deleted ignored exclude-standard stage', 'exclude'),
+      describe: o('', '', 'tags always all long', 'match', lopt('dirty abbrev')),
+      shortlog: o('snec', '', 'summary numbered email'), reflog: o('', 'n', '', '', { numeric: true }),
+    },
     // git's own options before the subcommand: these, and no others.
     global: ['-C', '--no-pager', '-P', '--git-dir', '--work-tree', '--bare', '-p', '--paginate', '--no-optional-locks'],
     outside: ['-c', '--config-env', '--exec-path', '--exec', '-x', '-O', '--open-files-in-pager', '--upload-pack', '--receive-pack', '--ext-diff'],
   },
   npm: {
-    subcommands: ['install', 'i', 'ci', 'test', 't', 'run', 'run-script', 'start', 'ls', 'list', 'outdated', 'audit', 'version', 'view', 'pack', 'publish', 'uninstall'],
+    subcommands: {
+      install: o('DgSE', '', 'save-dev save save-exact global no-save legacy-peer-deps ignore-scripts production'),
+      i: o('DgSE', '', 'save-dev save save-exact global no-save legacy-peer-deps ignore-scripts production'),
+      ci: o('', '', 'legacy-peer-deps ignore-scripts production'), test: o(), t: o(),
+      run: o('', '', 'if-present silent'), 'run-script': o('', '', 'if-present silent'), start: o(),
+      ls: o('a', '', 'all json', 'depth'), list: o('a', '', 'all json', 'depth'), outdated: o('', '', 'json long'),
+      audit: o('', '', 'json production', 'audit-level'), version: o('', '', 'no-git-tag-version json'), view: o('', '', 'json'),
+      pack: o('', '', 'dry-run json'), publish: o('', '', 'dry-run', 'tag access otp'), uninstall: o('gD', '', 'global save-dev'),
+    },
     outside: ['--script-shell', '--node-options', '--call', '-c', '--shell'],
   },
-  cargo: { subcommands: ['build', 'test', 'check', 'run', 'fmt', 'clippy', 'doc', 'clean', 'update', 'add', 'remove', 'tree', 'bench'], outside: ['--config', '-Z'] },
-  go: { subcommands: ['build', 'test', 'run', 'vet', 'fmt', 'mod', 'get', 'install', 'version', 'env', 'list', 'clean', 'doc'], outside: ['-exec', '-toolexec'] },
-  kubectl: { subcommands: ['get', 'describe', 'delete', 'apply', 'logs', 'rollout', 'scale', 'drain', 'cordon', 'uncordon', 'create', 'label', 'annotate', 'patch', 'version', 'top', 'explain'] },
-  helm: { subcommands: ['install', 'upgrade', 'uninstall', 'delete', 'list', 'status', 'get', 'repo', 'template', 'rollback', 'history', 'show', 'search'] },
-  terraform: { subcommands: ['plan', 'apply', 'destroy', 'init', 'validate', 'fmt', 'output', 'show', 'state', 'import', 'version'] },
-  tofu: { subcommands: ['plan', 'apply', 'destroy', 'init', 'validate', 'fmt', 'output', 'show', 'state', 'import', 'version'] },
+  cargo: {
+    subcommands: {
+      build: CARGO_BUILD, test: CARGO_BUILD, check: CARGO_BUILD, run: CARGO_BUILD, clippy: CARGO_BUILD, doc: CARGO_BUILD, bench: CARGO_BUILD,
+      fmt: o('', '', 'all check'), clean: o('', '', 'release doc'), update: o('p', '', '', 'package'),
+      add: o('', '', 'dev build', 'features'), remove: o('', '', 'dev build'), tree: o('p', '', '', 'package'),
+    },
+    outside: ['--config', '-Z'],
+  },
+  // go build -o and go test -o write a file: not listed.
+  go: {
+    subcommands: {
+      build: GO_BUILD, test: GO_TEST, run: GO_BUILD, vet: GO_BUILD, install: GO_BUILD, fmt: o('', '', 'n x', '', { go: true }), mod: o('', '', 'v', '', { go: true }),
+      get: o('', '', 'u t d v x', '', { go: true }), version: o('', '', 'm v', '', { go: true }), env: o('', '', 'json', '', { go: true }),
+      list: o('', '', 'json m e', 'f', { go: true }), clean: o('', '', 'i r n x cache testcache modcache', '', { go: true }), doc: o('', '', 'all short src u c cmd', '', { go: true }),
+    },
+    outside: ['-exec', '-toolexec'],
+  },
+  // --kubeconfig can name a credential plugin to run: not listed.
+  kubectl: {
+    subcommands: {
+      get: KN('w', 'ol', 'watch show-labels', 'output selector'), describe: KN('', 'l', '', 'selector'),
+      delete: KN('', 'lf', 'all force', 'selector filename grace-period'), apply: KN('', 'f', '', 'filename'),
+      logs: KN('fp', 'c', 'follow previous timestamps', 'tail since container'), rollout: KN(), scale: KN('', '', '', 'replicas'),
+      drain: KN('', '', 'ignore-daemonsets delete-emptydir-data force'), cordon: KN(), uncordon: KN(), create: KN('', 'f', '', 'filename'),
+      label: KN('', '', 'overwrite'), annotate: KN('', '', 'overwrite'), patch: KN('', 'p', '', 'patch type'), version: o('', '', 'client'),
+      top: KN(), explain: o('', '', 'recursive'),
+    },
+  },
+  // --post-renderer runs a program: not listed.
+  helm: {
+    subcommands: {
+      install: HN('', 'f', 'wait atomic create-namespace dry-run', 'values set version'), upgrade: HN('i', 'f', 'install wait atomic create-namespace dry-run', 'values set version'),
+      uninstall: HN('', '', 'dry-run keep-history'), delete: HN('', '', 'dry-run keep-history'), list: HN('aA', '', 'all all-namespaces'), status: HN(),
+      get: HN(), repo: HN(), template: HN('', 'f', '', 'values set version'), rollback: HN(), history: HN(), show: HN(), search: HN(),
+    },
+  },
+  terraform: { subcommands: TF_SUBS },
+  tofu: { subcommands: TF_SUBS },
   // run a file of code (said as "runs code hidden inside it")
-  source: {}, '.': {},
+  source: o(), '.': o(),
   // run their words as code, read as a command line of their own: no option
   eval: { code: 'words' },
   // run a command per file found: every -exec, -execdir, -ok and -okdir
-  // clause is a command of its own, ended by ";" or by "{}" then "+"
-  find: { clauses: ['-exec', '-execdir', '-ok', '-okdir'], outside: ['-fprint', '-fprint0', '-fprintf', '-fls'] },
+  // clause is a command of its own, ended by ";" or by "{}" then "+". Its
+  // other words: paths, then its tests and actions (`primaries`, the first
+  // list taking a value) and the operators "!", "(", ")" and ",".
+  find: {
+    clauses: ['-exec', '-execdir', '-ok', '-okdir'], outside: ['-fprint', '-fprint0', '-fprintf', '-fls'],
+    primaries: [['-name', '-iname', '-path', '-ipath', '-wholename', '-iwholename', '-regex', '-iregex', '-type', '-xtype', '-maxdepth', '-mindepth', '-mtime', '-mmin', '-atime', '-amin', '-ctime', '-cmin', '-size', '-perm', '-user', '-group', '-newer', '-samefile', '-links', '-inum', '-uid', '-gid', '-printf', '-regextype', '-used', '-fstype'],
+      ['-print', '-print0', '-delete', '-prune', '-quit', '-empty', '-executable', '-readable', '-writable', '-depth', '-follow', '-mount', '-xdev', '-true', '-false', '-not', '-a', '-and', '-o', '-or', '-nouser', '-nogroup', '-ls', '-daystart', '-noleaf', '-L', '-H', '-P']],
+  },
 };
 // POSIX shells: options are letters from SHELL_FLAGS, alone or in a group,
 // before anything else; a group with "c" in it takes the next word as code
@@ -111,17 +279,19 @@ export const INLINE = ['-c', '-e', '-E', '-p', '-r', '-m', '--eval', '--print', 
 // An option not listed here puts the line outside the plain grammar.
 export const WRAPPERS = {
   sudo: {
-    opts: 'ugCDhpRrtUT', flags: 'AbEeHiKklnPSsVv', assign: true,
+    // -e / --edit (sudoedit) writes the files named: outside.
+    opts: 'ugCDhpRrtUT', flags: 'AbEeHiKklnPSsVv', assign: true, outside: ['-e', '--edit'],
     long: ['user', 'group', 'close-from', 'chdir', 'host', 'prompt', 'role', 'type', 'other-user', 'command-timeout', 'chroot'],
     longFlags: ['askpass', 'background', 'preserve-env', 'edit', 'set-home', 'login', 'remove-timestamp', 'reset-timestamp', 'list', 'non-interactive', 'preserve-groups', 'stdin', 'shell', 'validate', 'bell'],
   },
   doas: { opts: 'uC', flags: 'nsL' },
   su: {
-    opts: 'sgGwc', flags: 'lmpfP', code: 'c', shell: true, outside: ['-s', '--shell'],
+    // "--" hands every word after it to the shell ("su root -- -c CODE").
+    opts: 'sgGwc', flags: 'lmpfP', code: 'c', shell: true, outside: ['-s', '--shell', '--'],
     long: ['command', 'session-command', 'shell', 'group', 'supp-group', 'whitelist-environment'], longFlags: ['login', 'preserve-environment', 'pty', 'fast'],
   },
   runuser: {
-    opts: 'ugGswc', flags: 'lmpfP', code: 'c', shell: true, outside: ['-s', '--shell'],
+    opts: 'ugGswc', flags: 'lmpfP', code: 'c', shell: true, outside: ['-s', '--shell', '--'],
     long: ['user', 'command', 'session-command', 'shell', 'group', 'supp-group', 'whitelist-environment'], longFlags: ['login', 'preserve-environment', 'pty', 'fast'],
   },
   env: { opts: 'uCS', flags: 'i0v', code: 'S', assign: true, long: ['unset', 'chdir', 'split-string'], longFlags: ['ignore-environment', 'null', 'debug'], outside: ['-S', '--split-string'] },
@@ -138,16 +308,20 @@ export const WRAPPERS = {
   exec: { opts: 'a', flags: 'cl' },
   command: { flags: 'p' },
   builtin: {},
-  time: { opts: 'fo', flags: 'pvaq', long: ['format', 'output'], longFlags: ['portability', 'verbose', 'append', 'quiet'] },
+  // -o / --output write a file: outside.
+  time: { opts: 'fo', flags: 'pvaq', long: ['format', 'output'], longFlags: ['portability', 'verbose', 'append', 'quiet'], outside: ['-o', '--output'] },
   stdbuf: { opts: 'ioe', long: ['input', 'output', 'error'] },
   setsid: { flags: 'cfw', longFlags: ['ctty', 'fork', 'wait'] },
   chroot: { positional: 1, long: ['userspec', 'groups'], longFlags: ['skip-chdir'] },
   flock: { opts: 'wEc', flags: 'sxunoFv', code: 'c', long: ['wait', 'timeout', 'conflict-exit-code', 'command'], longFlags: ['shared', 'exclusive', 'unlock', 'nonblock', 'nb', 'close', 'no-fork', 'verbose'], positional: 1 },
   unbuffer: { flags: 'p' },
-  chrt: { opts: 'TPD', flags: 'abdfiorRmpv', positional: 1 },
+  // The priority is optional ("chrt -o cp …"): a word is taken as it only
+  // when it is digits (`priority`).
+  chrt: { opts: 'TPD', flags: 'abdfiorRmpv', positional: 1, priority: true },
   taskset: { flags: 'acp', positional: 1 },
   script: {
-    opts: 'EIOTBc', flags: 'aefqk', code: 'c', shell: true, outside: ['--'],
+    // Its log options and a FILE word write where they say: outside.
+    opts: 'EIOTBc', flags: 'aefqk', code: 'c', shell: true, outside: ['--', '-O', '--log-out', '-I', '--log-in', '-T', '--log-timing', '-B', '--log-io'],
     long: ['echo', 'log-in', 'log-out', 'log-timing', 'log-io', 'command'], longFlags: ['append', 'return', 'flush', 'force', 'quiet'],
   },
 };
@@ -179,11 +353,13 @@ export function wrapped(base, w, i, spec = WRAPPERS[base]) {
   const shell = spec.shell && !(base === 'runuser' && w.slice(i).some((x) => /^-[lmpfP]*u/.test(x) || /^--user(=|$)/.test(x)));
   const takesLong = (name) => spec.long?.includes(name);
   let ended = false; // "--" seen: no more options
+  let shellWords = 0;
   while (k < w.length) {
     const x = w[k];
     // An option that puts the line outside is still read past, so the
     // whole-text scan finds what the wrapper runs.
-    if (!ended && (spec.outside ?? []).some((o) => matches(x, o) || (/^-[A-Za-z]$/.test(o) && /^-[A-Za-z]+$/.test(x) && x.includes(o[1])))) {
+    // runuser -u USER -- PROGRAM runs a program, not a shell: its "--" is fine.
+    if (!ended && (spec.outside ?? []).some((o) => (o !== '--' || shell) && (matches(x, o) || (/^-[A-Za-z]$/.test(o) && /^-[A-Za-z]+$/.test(x) && x.includes(o[1]))))) {
       unknown = unknown ?? `\`${base} ${x}\`, which the plain grammar does not take`;
     }
     if (!ended && x === '--') {
@@ -229,7 +405,15 @@ export function wrapped(base, w, i, spec = WRAPPERS[base]) {
       k += next ? 2 : 1;
       continue;
     }
-    if (shell) { k++; continue; } // the user name or file, then the shell's own arguments
+    if (shell) {
+      // su / runuser: the user name, and nothing after it (words after it go
+      // to the shell: a script to run). script: no FILE (it writes to it).
+      shellWords++;
+      if ((base === 'script' && x !== '/dev/null') || shellWords > 1) unknown = unknown ?? `\`${base} ${x}\`, which the plain grammar does not take`;
+      k++;
+      continue;
+    }
+    if (positional > 0 && spec.priority && !/^\d+$/.test(x)) positional = 0; // chrt with no priority: the program
     if (positional > 0) { positional--; k++; continue; } // "timeout 5", "flock FILE": options may follow
     break;
   }
@@ -275,19 +459,15 @@ const LEAD = new Set(LEAD_WORDS);
 export const CLOSE_WORDS = ['fi', 'done', '}'];
 const CLOSE = new Set(CLOSE_WORDS);
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-// What a substitution's code may not have in it (so none is nested, and the
-// reader's own reading of it, substitutions() in src/brief.js, is exact).
-const ODD_SUB = /[()'"`$\\#\n{}]/;
 
-// The line as tokens: steps of words ({ text, raw, sub }), or why it is outside.
-function tokens(src, depth) {
+// The line as tokens: steps of words ({ text, raw }), or why it is outside.
+function tokens(src) {
   const steps = [];
   const targets = []; // redirect targets
   let words = [];
   let text = '';
   let raw = '';
   let has = false; // a word is under way (an empty quoted word counts)
-  let sub = false; // the word has a substitution in it
   let brace = false; // the word has a "{" or "}" in it
   let redirect = false; // the next word is a redirect target
   let waiting = []; // here-documents whose body starts after this line
@@ -296,15 +476,14 @@ function tokens(src, depth) {
     if (has && brace && /,|\.\./.test(text)) return 'a brace expansion (a word with `{`, `}` and `,` or `..`)';
     if (has) {
       if (redirect) {
-        if (raw !== text) return 'a redirect to a quoted word or a substitution';
+        if (raw !== text) return 'a redirect to a quoted word';
         targets.push(text);
         redirect = false;
-      } else words.push({ text, raw, sub });
+      } else words.push({ text, raw });
     }
     text = '';
     raw = '';
     has = false;
-    sub = false;
     brace = false;
     return null;
   };
@@ -317,7 +496,10 @@ function tokens(src, depth) {
     words = [];
     return null;
   };
-  const word = (t) => { const why = endWord(); if (why) return why; words.push({ text: t, raw: t, sub: false }); return null; };
+  const word = (t) => { const why = endWord(); if (why) return why; words.push({ text: t, raw: t }); return null; };
+  // An operator or a redirect is taken only as the tables list it.
+  const op = (x) => (OPERATORS.includes(x) ? null : `\`${x}\`, an operator the plain grammar does not list`);
+  const redir = (x) => (REDIRECTS.includes(x) ? null : `\`${x}\`, a redirect the plain grammar does not list`);
   const delim = (c) => c === undefined || /[ \t\n;|&)]/.test(c);
   for (let i = 0; i < src.length; i++) {
     const ch = src[i];
@@ -355,26 +537,13 @@ function tokens(src, depth) {
       i = j;
       continue;
     }
-    if ((ch === '$' && next === '(' && src[i + 2] !== '(') || ch === '`') {
-      // A substitution: plain code, nothing nested, held to the plain
-      // grammar on its own (one level deeper).
-      const from = ch === '`' ? i + 1 : i + 2;
-      const end = src.indexOf(ch === '`' ? '`' : ')', from);
-      if (end < 0) return { why: 'a substitution never closed' };
-      const code = src.slice(from, end);
-      if (ODD_SUB.test(code)) return { why: 'a substitution with a quote, bracket, brace, `$`, backtick, backslash, `#` or newline in it' };
-      const inner = check(code, depth + 1);
-      if (inner) return { why: `a substitution: ${inner.why}` };
-      text += src.slice(i, end + 1);
-      raw += src.slice(i, end + 1);
-      has = true;
-      sub = true;
-      i = end;
-      continue;
-    }
+    // Command substitution, anywhere (an argument, a redirect target, a
+    // wrapper's word): outside, until a slice reads it safely. What it prints
+    // becomes words, an option or a path nobody can hear in the read-back.
+    if ((ch === '$' && next === '(') || ch === '`') return { why: 'a command substitution (`$(…)` or backticks)' };
     if (ch === ' ' || ch === '\t') { const why = endWord(); if (why) return { why }; continue; }
     if (ch === '\n') {
-      const why = endStep();
+      const why = op('newline') ?? endStep();
       if (why) return { why };
       // The bodies of the here-documents opened on this line.
       let at = i + 1;
@@ -391,20 +560,25 @@ function tokens(src, depth) {
     }
     if (ch === ';') {
       if (next === ';') return { why: '`;;`' };
-      const why = endStep();
+      const why = op(';') ?? endStep();
       if (why) return { why };
       continue;
     }
     if (ch === '&' || ch === '|') {
-      if (next === ch) { const why = endStep(); if (why) return { why }; i++; continue; }
+      if (next === ch) { const why = op(ch + ch) ?? endStep(); if (why) return { why }; i++; continue; }
       if (ch === '&') return { why: next === '>' ? '`&>`' : 'a `&` (a command left running)' };
       if (next === '&') return { why: '`|&`' };
-      const why = endStep();
+      // A pipe carried on to the next line: outside (a line break there hides
+      // what the pipe feeds, "curl … |" then "sh").
+      if (/^[ \t]*\n/.test(src.slice(i + 1))) return { why: 'a newline after `|`' };
+      const why = op('|') ?? endStep();
       if (why) return { why };
       continue;
     }
     if (ch === '(') {
-      // "name()" or "name ()": a function definition.
+      // "name()" or "name ()": a function definition, outside (a function
+      // can take the name of any program, and the reader would have to know
+      // which one each later word runs).
       const m = /^[ \t]*\)/.exec(src.slice(i + 1));
       if (m) { const why = word('()'); if (why) return { why }; i += m[0].length; continue; }
       if (has) return { why: 'a `(` inside a word' };
@@ -414,7 +588,7 @@ function tokens(src, depth) {
       const why = endStep();
       if (why) return { why };
       parens++;
-      words.push({ text: '(', raw: '(', sub: false });
+      words.push({ text: '(', raw: '(' });
       continue;
     }
     if (ch === ')') {
@@ -450,6 +624,8 @@ function tokens(src, depth) {
         if (src[i + 2] === '<') return { why: 'a here-string (`<<<`)' };
         const t = hereTag(src, i + 2);
         if (!t) return { why: 'a here-document with a tag that is not a plain word' };
+        const bad = redir(t.strip ? '<<-TAG' : '<<TAG');
+        if (bad) return { why: bad };
         waiting.push(t);
         i = t.end - 1;
         continue;
@@ -458,11 +634,16 @@ function tokens(src, depth) {
         let j = i + 2;
         while (/[0-9]/.test(src[j] ?? '')) j++;
         if (j === i + 2 || !delim(src[j])) return { why: '`>&` to something other than a stream number' };
+        const bad = redir(fd ? 'N>&M' : '>&M');
+        if (bad) return { why: bad };
         i = j - 1;
         continue;
       }
       if (ch === '<' && (next === '>' || next === '&' || next === '(')) return { why: `\`<${next}\`` };
       if (ch === '>' && (next === '|' || next === '(')) return { why: `\`>${next}\`` };
+      const form = `${fd ? 'N' : ''}${ch}${ch === '>' && next === '>' ? '>' : ''}`;
+      const bad = redir(form);
+      if (bad) return { why: bad };
       if (ch === '>' && next === '>') i++;
       redirect = true;
       continue;
@@ -476,16 +657,128 @@ function tokens(src, depth) {
   return { steps, targets };
 }
 
+// A program's arguments read against its option table (PROGRAMS above):
+// { sub, known, opts: [{ name, value }], operands, unknown }. `name` is the
+// option as the table spells it ("-t", "--target-directory", Go's
+// "-destroy"); `sub` the subcommand (`known`: the table lists it); `unknown`
+// why an argument is not in the table, or null. `loose` is for the risk
+// words of a line outside the grammar (src/brief.js): a long option that is
+// the start of exactly one listed option is read as it, as GNU and git read
+// it ("--t=" for "--target-directory", "--har" for "--hard"), and any other
+// option is passed over as a flag.
+export function readOptions(base, args, { loose = false } = {}) {
+  const top = PROGRAMS[base];
+  const out = { sub: null, known: false, opts: [], operands: [], unknown: null };
+  const bad = (why) => { out.unknown = out.unknown ?? why; };
+  if (!top) return out;
+  let j = 0;
+  let spec = top;
+  if (top.subcommands) {
+    while (j < args.length && args[j].startsWith('-')) {
+      const g = args[j].replace(/=.*/s, '');
+      if (!top.global?.includes(g)) bad(`\`${base} ${args[j]}\` before the subcommand`);
+      j += !args[j].includes('=') && ['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--super-prefix', '--config-env'].includes(g) ? 2 : 1;
+    }
+    out.sub = args[j] ?? null;
+    out.known = out.sub != null && Object.hasOwn(top.subcommands, out.sub);
+    if (!out.known) return out;
+    spec = top.subcommands[out.sub];
+    j++;
+  }
+  spec = { flags: '', opts: '', longFlags: [], long: [], ...spec };
+  const longs = [...spec.longFlags, ...spec.long, ...(spec.longOptional ?? [])];
+  const said = (x, why) => bad(`\`${base}${out.sub ? ` ${out.sub}` : ''} ${x}\`, ${why}`);
+  let ended = false;
+  for (let k = j; k < args.length; k++) {
+    const x = args[k];
+    if (spec.clauses?.includes(x)) {
+      // find -exec …: the clause's words are a command of its own (read by check()).
+      let end = k + 1;
+      while (end < args.length && args[end] !== ';' && !(args[end] === '+' && args[end - 1] === '{}')) end++;
+      out.opts.push({ name: x, value: args.slice(k + 1, end), at: k });
+      k = end;
+      continue;
+    }
+    if (ended || x === '-' || !x.startsWith('-') || (spec.leading && out.operands.length)) {
+      if (spec.primaries && ['!', '(', ')', ','].includes(x)) continue;
+      out.operands.push(x);
+      continue;
+    }
+    if (x === '--' && !spec.primaries && !spec.operators) { ended = true; continue; }
+    if (spec.numeric && /^-\d+$/.test(x)) { out.opts.push({ name: x, value: null }); continue; }
+    if (spec.signals && /^-(SIG)?[A-Z][A-Z0-9+-]*$/.test(x)) { out.opts.push({ name: x, value: null }); continue; }
+    if (spec.operators) {
+      if (spec.operators.includes(x)) out.opts.push({ name: x, value: null });
+      else if (!(spec.outside ?? []).some((o) => matches(x, o))) said(x, 'an operator its table does not list');
+      continue;
+    }
+    if (spec.primaries) {
+      const [valued, flags] = spec.primaries;
+      if (valued.includes(x)) { out.opts.push({ name: x, value: args[k + 1] ?? null }); if (k + 1 >= args.length) said(x, 'with no value'); k++; continue; }
+      if (flags.includes(x)) { out.opts.push({ name: x, value: null }); continue; }
+      if (!(spec.outside ?? []).some((o) => matches(x, o))) said(x, 'a test or action its table does not list');
+      continue;
+    }
+    if (spec.go) {
+      // Go's flag package: "-name" and "--name" are the same option.
+      const m = /^--?([^=]+)(?:=(.*))?$/s.exec(x);
+      const name = m[1];
+      if (spec.longFlags.includes(name)) {
+        if (m[2] !== undefined && !/^(true|false)$/.test(m[2])) said(x, 'a flag given a value');
+        out.opts.push({ name: `-${name}`, value: m[2] ?? null });
+      } else if (spec.long.includes(name)) {
+        const value = m[2] ?? args[++k];
+        if (value === undefined) said(x, 'with no value');
+        out.opts.push({ name: `-${name}`, value: value ?? null });
+      } else if (!loose) said(x, 'an option its table does not list');
+      continue;
+    }
+    if (x.startsWith('--')) {
+      const m = /^--([^=]+)(=(.*))?$/s.exec(x);
+      let name = m[1];
+      if (!longs.includes(name)) {
+        const starts = longs.filter((l) => l.startsWith(name));
+        if (loose && starts.length === 1) name = starts[0];
+        else { said(x, starts.length ? 'an abbreviation the plain grammar does not take' : 'an option its table does not list'); continue; }
+      }
+      if (spec.longFlags.includes(name)) {
+        if (m[2]) said(x, 'a flag given a value');
+        out.opts.push({ name: `--${name}`, value: null });
+      } else if (spec.long.includes(name)) {
+        const value = m[2] ? m[3] : args[++k];
+        if (value === undefined) said(x, 'with no value');
+        out.opts.push({ name: `--${name}`, value: value ?? null });
+      } else out.opts.push({ name: `--${name}`, value: m[2] ? m[3] : null });
+      continue;
+    }
+    // A cluster ("-rf", "-n5", "-tDIR"): letters until the first that takes
+    // a value; the rest of the word is that value, or else the next word is.
+    const letters = x.slice(1);
+    for (let q = 0; q < letters.length; q++) {
+      const l = letters[q];
+      if (spec.flags.includes(l)) { out.opts.push({ name: `-${l}`, value: null }); continue; }
+      if (spec.opts.includes(l)) {
+        const value = q < letters.length - 1 ? letters.slice(q + 1) : args[++k];
+        if (value === undefined) said(x, 'with no value');
+        out.opts.push({ name: `-${l}`, value: value ?? null });
+        break;
+      }
+      if (!loose) said(`-${l}`, 'an option its table does not list');
+    }
+  }
+  if (spec.operands != null && out.operands.length > spec.operands) bad(`\`${base}\` with more than ${spec.operands === 0 ? 'no' : spec.operands} other word${spec.operands === 1 ? '' : 's'}`);
+  return out;
+}
+
 // Why one step's words, from word k, are outside the plain grammar, or null.
-// `lead`: at the start of a step, where grammar words, a function definition
-// and variable settings may come before the program. `defined`: functions
-// defined earlier on the line (their bodies were read where they stand).
+// `lead`: at the start of a step, where grammar words and variable settings
+// may come before the program. A function definition is outside (a function
+// can take the name of any program).
 // A reason with `kind: 'program'` is a program or subcommand the tables do
 // not list, on a line that is otherwise read.
-// `ctx`: { defined, unlisted }; `unlisted` keeps the first variable set
-// whose name NAMES does not list (the step is still read on).
+// `ctx`: { unlisted }: the first variable set whose name NAMES does not list
+// (the step is still read on).
 function program(words, k, depth, ctx, lead = true) {
-  const { defined } = ctx;
   if (lead) {
     while (k < words.length) {
       const { text, raw } = words[k];
@@ -499,17 +792,18 @@ function program(words, k, depth, ctx, lead = true) {
         // for NAME [in WORDS]: names no program; "do" starts the next step.
         const rest = words.slice(k + 1);
         if (!rest.length || !NAME.test(rest[0].text) || (rest.length > 1 && rest[1].text !== 'in')) return { why: '`for` not followed by a name and `in`' };
-        if (rest.some((x) => x.text === 'do' || x.sub)) return { why: '`for` with `do` or a substitution on its line' };
+        if (rest.some((x) => x.text === 'do')) return { why: '`for` with `do` on its line' };
         return null;
       }
       if (text === 'function' || words[k + 1]?.text === '()') {
-        // function NAME [()] {  /  NAME() {
+        // A function definition: outside (a function can take the name of
+        // any program, so which one a later word runs is not read). The line
+        // is still read, its body too, and the programs found are named.
+        ctx.unlisted = ctx.unlisted ?? { why: 'a function definition', kind: 'program' };
         const at = text === 'function' ? k + 1 : k;
-        const name = words[at]?.text;
         let body = at + 1;
         if (words[body]?.text === '()') body++;
-        if (!name || !NAME.test(name) || words[body]?.text !== '{') return { why: 'a function definition other than `NAME() { …; }`' };
-        defined.add(name);
+        if (!NAME.test(words[at]?.text ?? '') || words[body]?.text !== '{') return { why: 'a function definition other than `NAME() { …; }`' };
         k = body + 1;
         continue;
       }
@@ -522,15 +816,14 @@ function program(words, k, depth, ctx, lead = true) {
     }
   }
   if (k >= words.length) return null;
-  const { text, raw, sub } = words[k];
-  if (sub) return { why: 'a substitution in a program word' };
+  const { text, raw } = words[k];
   if (raw !== text) return { why: 'a quote in a program word' };
   if (ASSIGN.test(text)) return { why: 'a variable set after a wrapper' };
   if (['()', '{', '}', '{}', '('].includes(text)) return { why: `\`${text}\` where a program should be` };
+  if (words.slice(k + 1).some((x) => x.text === '()' && x.raw === '()')) return { why: '`()` where a word should be' };
   const base = basename(text);
   const args = words.slice(k + 1).map((x) => x.text);
   const w = words.map((x) => x.text);
-  if (defined.has(text)) return null; // a function defined on this line
   if (WRAPPERS[base]) {
     const { at, code, unknown } = wrapped(base, w, k + 1);
     // NAME=value among env's or sudo's options: the same table.
@@ -564,36 +857,35 @@ function program(words, k, depth, ctx, lead = true) {
   }
   const spec = PROGRAMS[base];
   if (!spec) return { why: `\`${base}\`, a program the plain grammar does not list`, kind: 'program' };
-  const hit = args.find((x) => (spec.outside ?? []).some((o) => matches(x, o)));
-  if (hit) return { why: `\`${base} ${hit}\`, which runs a program of its own` };
-  if (spec.subcommands) {
-    let j = 0;
-    while (spec.global && j < args.length && args[j].startsWith('-')) {
-      if (!spec.global.includes(args[j].replace(/=.*/, ''))) return { why: `\`${base} ${args[j]}\` before the subcommand` };
-      j += ['-C', '--git-dir', '--work-tree'].includes(args[j]) ? 2 : 1;
-    }
-    const s = args[j];
-    if (s === undefined || !spec.subcommands.includes(s)) return { why: `\`${base}${s === undefined ? '' : ` ${s}`}\`, a subcommand the plain grammar does not list`, kind: 'program' };
-  }
   if (spec.code === 'words') {
     if (args.some((x) => x.startsWith('-'))) return { why: `\`${base}\` with an option` };
     return args.length ? check(args.join(' '), depth + 1) : null;
   }
-  if (spec.clauses) {
-    for (let j = 0; j < args.length; j++) {
-      if (!spec.clauses.includes(args[j])) continue;
-      let end = j + 1;
-      while (end < args.length && args[end] !== ';' && !(args[end] === '+' && args[end - 1] === '{}')) end++;
-      if (end >= args.length) return { why: `\`${base} ${args[j]}\` never ended` };
-      const clause = words.slice(k + 2 + j, k + 1 + end + (args[end] === '+' ? -1 : 0));
-      if (!clause.length) return { why: `\`${base} ${args[j]}\` with no command` };
-      // A clause runs a program, never a function defined on the line.
-      const inner = { defined: new Set(), unlisted: null };
-      const why = program(clause, 0, depth + 1, inner, false);
-      ctx.unlisted = ctx.unlisted ?? inner.unlisted;
-      if (why) return why;
-      j = end;
-    }
+  // Go's options may be written "--name" for "-name".
+  const outsideHit = (x) => (spec.outside ?? []).some((o) => matches(x, o) || (/^-[a-z]{2,}$/.test(o) && matches(x.replace(/^--/, '-'), o)));
+  const hit = args.find(outsideHit);
+  if (hit) return { why: `\`${base} ${hit}\`, which the plain grammar does not take: it runs a program of its own or writes a file the read-back does not say` };
+  const read = readOptions(base, args);
+  // An option, subcommand or word the table does not list: outside, but the
+  // line is still read and its programs named ("a command I can't read in
+  // full, a compound command using …"), as for a program not listed.
+  if (spec.subcommands && !read.known) {
+    if (read.unknown) return { why: read.unknown, kind: 'program' };
+    return { why: `\`${base}${read.sub == null ? '' : ` ${read.sub}`}\`, a subcommand the plain grammar does not list`, kind: 'program' };
+  }
+  if (read.unknown) return { why: read.unknown, kind: 'program' };
+  for (const { name, value } of read.opts) {
+    if (!spec.clauses?.includes(name)) continue;
+    const { at } = read.opts.find((x) => x.value === value);
+    const plus = value.length && value.at(-1) === '{}' && args[at + value.length + 1] === '+';
+    if (args[at + value.length + 1] !== ';' && !plus) return { why: `\`${base} ${name}\` never ended` };
+    const clause = words.slice(k + 2 + at, k + 2 + at + value.length - (plus ? 1 : 0));
+    if (!clause.length) return { why: `\`${base} ${name}\` with no command` };
+    // A clause runs a program, never anything defined on the line.
+    const inner = { unlisted: null };
+    const why = program(clause, 0, depth + 1, inner, false);
+    ctx.unlisted = ctx.unlisted ?? inner.unlisted;
+    if (why) return why;
   }
   return null;
 }
@@ -605,7 +897,7 @@ function program(words, k, depth, ctx, lead = true) {
 export function check(command, depth = 0) {
   if (depth > 3) return { why: 'code nested more than three deep' };
   const src = String(command ?? '').replace(/\r\n?/g, '\n');
-  const t = tokens(src, depth);
+  const t = tokens(src);
   if (t.why) return { why: t.why };
   // Paths: no "." or ".." segment (but a leading "./"), no "~user".
   for (const text of [...t.steps.flat().map((x) => x.text), ...t.targets]) {
@@ -614,7 +906,7 @@ export function check(command, depth = 0) {
       if (part.split('/').some((x, k) => x === '..' || (x === '.' && k > 0))) return { why: 'a path with a "." or ".." in it' };
     }
   }
-  const ctx = { defined: new Set(), unlisted: null };
+  const ctx = { unlisted: null };
   let unknown = null;
   for (const words of t.steps) {
     const why = program(words, 0, depth, ctx);
