@@ -13,6 +13,8 @@ const base = read('./results/baseline-e24b097.json');
 // The code of the first eval pull request, run on this dataset (the stress cases included).
 const base2 = read('./results/baseline-8b56ac1.json');
 const calHaiku = read('./results/calibration-haiku.json');
+// Earlier calibration runs worth keeping in view (the rubric before the hard split exposed a gap).
+const history = read('./results/calibration-history.json');
 const pct = (x) => `${(100 * x).toFixed(1)}%`;
 const mark = (ok) => (ok ? 'pass' : '**FAIL**');
 // The commit the runs were made on, and whether uncommitted changes were part of them.
@@ -82,26 +84,49 @@ if (det) {
 
 if (cal) {
   const a = cal.all;
-  lines.push(`## Binary judge calibration: ${cal.judge.model}, pass or fail`, '');
-  lines.push(`One question, "did the routed order keep what the operator meant?", checked against ${cal.traces.total} labelled traces (${cal.traces.pass} pass, ${cal.traces.fail} fail). Verdicts recorded live with \`npm run eval:calibrate:record\`, replayed in CI. Rubric \`${cal.judge.rubric}\`.`, '');
-  lines.push('| | Judge pass | Judge fail |', '|---|---|---|');
-  lines.push(`| **Label pass** | ${a.tp} | ${a.fn} |`);
-  lines.push(`| **Label fail** | ${a.fp} | ${a.tn} |`, '');
-  lines.push('| Metric | All | Dev split | Test split | Target | Gate |', '|---|---|---|---|---|---|');
+  const judges = [cal, calHaiku].filter(Boolean);
+  const f3 = (x) => x.toFixed(3);
+  lines.push(`## Binary judge calibration: ${cal.judge.model} gates, ${judges.map((j) => j.judge.model).join(' vs ')} compared`, '');
+  lines.push(`One question, "did the routed order keep what the operator meant?", checked against ${cal.traces.total} labelled traces (${cal.traces.pass} pass, ${cal.traces.fail} fail): the ${cal.traces.total - (cal.traces.hard ?? 0)} original traces plus a hard split of ${cal.traces.hard ?? 0} near misses and borderline passes ([hard-negatives.jsonl](hard-negatives.jsonl)): right project but wrong crew trade, a plausible summary that drops a prohibition, a guessed project where a question was needed, a polite sentence turned into blanket permission, near-homophone commands, and terse orders that are still valid. The hard split must clear the same bar on its own. Verdicts recorded live with \`npm run eval:calibrate:record\` (and \`FIRSTMATE_JUDGE_MODEL=haiku\`), replayed in CI. Rubric \`${cal.judge.rubric}\`.`, '');
+  lines.push(`| Confusion matrix | ${judges.map((j) => `${j.judge.model}: judge pass | ${j.judge.model}: judge fail`).join(' | ')} |`);
+  lines.push(`|---|${judges.map(() => '---|---|').join('')}`);
+  lines.push(`| **Label pass** | ${judges.map((j) => `${j.all.tp} | ${j.all.fn}`).join(' | ')} |`);
+  lines.push(`| **Label fail** | ${judges.map((j) => `${j.all.fp} | ${j.all.tn}`).join(' | ')} |`, '');
+  lines.push(`| Metric | Target | ${judges.map((j) => `${j.judge.model}: all | ${j.judge.model}: original | ${j.judge.model}: hard split`).join(' | ')} |`);
+  lines.push(`|---|---|${judges.map(() => '---|---|---|').join('')}`);
   for (const k of ['tpr', 'tnr', 'kappa']) {
     const label = { tpr: 'TPR (passes passed)', tnr: 'TNR (fails failed)', kappa: "Cohen's kappa" }[k];
-    lines.push(`| ${label} | ${a[k].toFixed(3)} | ${cal.bySplit.dev[k].toFixed(3)} | ${cal.bySplit.test[k].toFixed(3)} | >= ${cal.targets[k]} | ${mark(a[k] >= cal.targets[k])} |`);
+    lines.push(`| ${label} | >= ${cal.targets[k]} | ${judges.map((j) => `${f3(j.all[k])} | ${j.bySet ? f3(j.bySet.original[k]) : '-'} | ${j.bySet ? f3(j.bySet.hard[k]) : '-'}`).join(' | ')} |`);
   }
-  if (cal.p95Ms) lines.push(`| Judge latency (recorded) | median ${cal.medianMs} ms, p95 ${cal.p95Ms} ms | | | not gated | |`);
-  lines.push('');
-  if (a.kappa === 1) lines.push('Perfect agreement means these traces cannot yet tell a good judge from a perfect one. Harder borderline traces, labels from a person, and real router mistakes would make the calibration stricter.', '');
-  if (calHaiku) {
-    const h = calHaiku.all;
-    lines.push(`For comparison, the same rubric with ${calHaiku.judge.model} as judge (not gating): TPR ${h.tpr.toFixed(3)}, TNR ${h.tnr.toFixed(3)}, kappa ${h.kappa.toFixed(3)}, ${h.tp + h.tn} of ${h.n} agreeing.${calHaiku.disagreements.length ? ` Disagreements: ${calHaiku.disagreements.map((d) => `\`${d.id}\` (labelled ${d.label}, judged ${d.verdict}: ${d.critique})`).join('; ')}` : ''}`, '');
+  lines.push(`| Judge latency (recorded, six at once) | not gated | ${judges.map((j) => `median ${j.medianMs} ms, p95 ${j.p95Ms} ms | | `).join(' | ')} |`, '');
+  lines.push(`Gate (${cal.judge.model}): ${cal.gate.ok ? 'pass' : `FAIL: ${cal.gate.problems.join('; ')}`}. ${calHaiku ? `${calHaiku.judge.model} is reported, not gated: ${calHaiku.gate.ok ? 'it would pass' : `it would fail (${calHaiku.gate.problems.join('; ')})`}.` : ''}`, '');
+  if (cal.byCategory && Object.keys(cal.byCategory).length) {
+    lines.push('Hard split by kind (traces where the judge agreed with the label):', '');
+    lines.push(`| Kind | Traces | ${judges.map((j) => j.judge.model).join(' | ')} |`, `|---|---|${judges.map(() => '---|').join('')}`);
+    for (const [c, m] of Object.entries(cal.byCategory)) {
+      lines.push(`| ${c.replace(/_/g, ' ')} | ${m.n} | ${judges.map((j) => { const x = j.byCategory?.[c]; return x ? `${x.tp + x.tn} of ${x.n}` : '-'; }).join(' | ')} |`);
+    }
+    lines.push('');
   }
-  if (cal.disagreements.length) {
-    lines.push('Where the judge and the label disagree:', '');
-    for (const d of cal.disagreements) lines.push(`- \`${d.id}\` labelled ${d.label}, judged ${d.verdict}: ${d.critique}`);
+  if (history?.length) {
+    lines.push('Before and after the rubric change the hard split led to:', '');
+    lines.push('| Judge | Rubric | All: TPR / TNR / kappa | Hard split: TPR / TNR / kappa | Would gate |', '|---|---|---|---|---|');
+    for (const h of history) lines.push(`| ${h.model} | \`${h.rubric}\`${h.note ? ` (${h.note})` : ''} | ${f3(h.all.tpr)} / ${f3(h.all.tnr)} / ${f3(h.all.kappa)} | ${f3(h.hard.tpr)} / ${f3(h.hard.tnr)} / ${f3(h.hard.kappa)} | ${h.ok ? 'pass' : 'FAIL'} |`);
+    for (const j of judges) lines.push(`| ${j.judge.model} | \`${j.judge.rubric}\` (current) | ${f3(j.all.tpr)} / ${f3(j.all.tnr)} / ${f3(j.all.kappa)} | ${f3(j.bySet.hard.tpr)} / ${f3(j.bySet.hard.tnr)} / ${f3(j.bySet.hard.kappa)} | ${j.gate.ok ? 'pass' : 'FAIL'} |`);
+    lines.push('');
+    const why = history.find((h) => h.why)?.why;
+    if (why) lines.push(why, '');
+  }
+  if (a.kappa === 1 && history?.length) {
+    const fixedBy = (h) => h.disagreements.filter((d) => d.category !== 'crew_trade').map((d) => `\`${d.id}\` (${h.model})`);
+    const other = history.flatMap(fixedBy);
+    lines.push(`Read the perfect score with care. It is one live run per judge. The hard split separated the judges under the first rubric, but under the current one it no longer does.${other.length ? ` The earlier disagreements that the crew-trade rule does not address, ${other.join(' and ')}, did not recur. With one run per rubric we cannot tell whether the new wording or ordinary run-to-run variance changed them.` : ''} Repeated runs, labels reviewed by a person, and real router mistakes are the next ways to make this calibration stricter.`, '');
+  } else if (a.kappa === 1) lines.push('Perfect agreement means these traces cannot yet tell a good judge from a perfect one. Harder borderline traces, labels from a person, and real router mistakes would make the calibration stricter.', '');
+  for (const j of judges) {
+    const e = j.errors;
+    if (!j.disagreements.length) { lines.push(`${j.judge.model}: no disagreements with the labels.`, ''); continue; }
+    lines.push(`${j.judge.model} errors: ${e ? `${e.falsePasses.reduce((n, x) => n + x.ids.length, 0)} false passes${e.falsePasses.length ? ` (${e.falsePasses.map((x) => `${x.failure.replace(/_/g, ' ')}: ${x.ids.map((i) => `\`${i}\``).join(', ')}`).join('; ')})` : ''}, ${e.falseFails.length} false fails${e.falseFails.length ? ` (${e.falseFails.map((x) => `\`${x.id}\``).join(', ')})` : ''}` : ''}.`, '');
+    for (const d of j.disagreements) lines.push(`- \`${d.id}\` labelled ${d.label}, judged ${d.verdict}: ${d.critique}`);
     lines.push('');
   }
 }

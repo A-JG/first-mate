@@ -908,7 +908,7 @@ function onHeard(m) {
     return;
   }
   if (m.ignored) {
-    renderLine('me ignored', m.text, `Not heard over the First Mate. Say ${interruptWord} first.`);
+    renderLine('me ignored', m.text, `Not heard over the First Mate. Say ${interruptWord} on its own first.`);
   } else {
     const line = renderLine('me', m.text);
     line.toks.forEach((t) => t.el.classList.add('spoken'));

@@ -92,8 +92,12 @@ class Span {
     return this;
   }
 
+  // An error message can quote what was said or what a model answered, so it
+  // is kept only with FIRSTMATE_TRACE_CONTENT=1; otherwise just its type.
   fail(error) {
-    this.status = { code: StatusCode.ERROR, message: String(error?.message ?? error).slice(0, 300) };
+    this.status = captureContent()
+      ? { code: StatusCode.ERROR, message: String(error?.message ?? error).slice(0, 300) }
+      : { code: StatusCode.ERROR };
     this.setAttribute('error.type', error?.name ?? 'Error');
   }
 

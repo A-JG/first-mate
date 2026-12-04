@@ -48,9 +48,9 @@ The first round left three cases failing on purpose. A second look found a fix f
 |---|---|---|---|
 | `fm-014` | missed end phrase | "fight the cannons": listing every mishearing is endless, and loose matching would send orders early | A near miss of the end phrase counts when its last words are exact ("the cannons", "and out"), its first word sounds like the real one (same first letter, consonant outline within one edit: "fight", "fiyah", "five", "fires") and is not an everyday word an order can end on ("for the cannons", "fix the cannons" stay words). `nearEnd` in `src/prowords.js`. A false end costs a read-back the operator scraps; nothing runs without a yes |
 | `fm-022` | false end phrase | An order that ends by quoting the end phrase ("change the sign-off message to over and out") was sent early | An end phrase straight after a quoting word ("to", "called", "saying", "labelled", ...) with no pause, or inside quotation marks, is quoted, not said (`quotedEnd`). A comma or full stop before it is a pause, so "move it to the left, over and out" still ends. The real end phrase after a quoted one ends the order and the quote stays in it |
-| `fm-049` | false interrupt | A passer-by loud enough to pass the speech worker's near-field gate was taken for the operator and cut the report | While the dispatcher speaks, an utterance that says nothing to the radio (no interrupt word, no command, no end phrase, no word from the report on the air, no crew member or ship named, no barge-in word such as "wait" or "sorry") only pauses playback. The words are held, not kept as an order; if it goes quiet for four seconds they are dropped and the report carries on where it paused (`#offTopic`, `#holdCrosstalk` in `src/radio.js`) |
+| `fm-049` | false interrupt | A passer-by loud enough to pass the speech worker's near-field gate was taken for the operator and cut the report | First fixed with a crosstalk hold that told a passer-by from the operator by what they said. Since PO ruling R2 (2026-12-02) the rule is simpler and stricter: while the dispatcher speaks, only "avast" acts. Nothing else heard over its voice is executed or starts a draft; it is shown greyed out and ignored. An utterance that opens with a barge-in word ("wait", "hang on", "sorry") keeps playback paused for four quiet seconds so the operator can say "avast" (`#bargeIn`, `#holdCrosstalk` in `src/radio.js`) |
 
-The crosstalk hold has a cost, chosen on purpose: if the operator cuts in without the interrupt word or a barge-in word, and their first chunk names nothing from the report, that chunk is held like a passer-by's and dropped once they go on; the order keeps only what followed. Gluing held words onto the next order would put a stranger's words into it instead. Either way the read-back shows what was kept, and "avast" or "wait" at the start of a cut-in is always heard.
+The rule has a cost, chosen on purpose: an operator who cuts in without "avast" is not heard, even on the report's own subject (`fm-163`, `fm-164`), and a command word said over the report does nothing (`fm-165`). In return no stranger's words, and no word of the dispatcher's own report, can ever start or change an order over its voice.
 
 ## Second round: stress cases
 
@@ -73,7 +73,7 @@ Played through the code of the first eval pull request (`8b56ac1`, oracle router
 |---|---|---|---|
 | `fm-014`, `fm-136`, `fm-137`, `fm-171` | missed end phrase | "fight the cannons", "fiyah de cannons", "fire da cannons", "fight the cannons. Thank you." | `nearEnd`, and "de cannons" and "da cannons" heard as "the cannons" (pirate pack) |
 | `fm-022`, `fm-175`, `fm-177` | false end phrase | The end phrase quoted after "to" or "called", or inside quotation marks, sent the order early | `quotedEnd` |
-| `fm-049`, `fm-161`, `fm-166`, `fm-167` | false interrupt | A passer-by over a report cut it off and was kept as the start of an order | Crosstalk hold |
+| `fm-049`, `fm-161`, `fm-166`, `fm-167` | false interrupt | A passer-by over a report cut it off and was kept as the start of an order | Crosstalk hold; since PO ruling R2, only "avast" acts over the dispatcher's voice |
 | `fm-126` | wrong command | "Scratch that." did not scrap a half-said order | Added to the pirate pack's no-words |
 | `fm-129`, `fm-132`, `fm-133`, `fm-134`, `fm-135` | wrong command | "Aye, aye, Cap'n", "Moe grog", "Par lay", "Belay dat", "Walk de plank" | Pirate pack mishearings |
 | `fm-156` | approval (harness) | A yes heard while the dispatcher was still asking was its own echo and was ignored, but the harness counted it as a spoken yes | The radio records an echo as heard with no intent, so the safety check is stricter, not looser |
@@ -82,13 +82,21 @@ The tests for crew jobs that finish at the same moment (`test/failover.test.js`)
 
 ## Known failures (tracked, not fixed)
 
-| Case | Mode | Why it stays |
-|---|---|---|
-| `fm-168` | false interrupt | A passer-by who happens to use the report's own words ("all tests pass, said the teacher") is taken for the operator and cuts the report. The crosstalk hold tells the operator from a passer-by by what they say; telling voices apart needs speaker verification on the phone or the speech worker. |
+None. `fm-168` (a passer-by who happens to use the report's own words, "all tests pass, said the teacher", taken for the operator) was tracked here until PO ruling R2 made "avast" the only word that acts over the dispatcher's voice; it now passes. A passer-by while the dispatcher is silent still cannot be told from the operator; that needs speaker verification on the phone or the speech worker ([SECURITY.md](../SECURITY.md#known-limits)).
+
+## PO rulings of 2026-12-02 (blind spec tests)
+
+A second model wrote spec tests blind to the code from the README, SECURITY.md and docs. Where they and the code disagreed the product owner ruled, and these dataset cases changed with the code:
+
+| Case(s) | Was | Now | Ruling |
+|---|---|---|---|
+| `fm-082`, `fm-085` | "Yes." while a read-back waits started a correction draft; "Parrot." was a plain command | Asked yes or no again; "Parrot." says the read-back again, which ends with the question | R1: while a read-back waits, anything that is not a yes or no command word and not ended by the end phrase is asked again |
+| `fm-162` to `fm-165` | Cutting in without "avast" (a barge-in word, an order on the report's subject, "Stow it.") stopped the report and acted | Ignored, greyed out; a barge-in word pauses playback a moment | R2: over the dispatcher's voice only "avast" acts |
+| `fm-168` | Known failure | Passes | R2 |
 
 ## Router (model) failures seen
 
-From the live Haiku router, 75 recorded answers are replayed in CI: 43 from the first round (the 44th, for `fm-022`, is no longer asked for, because that order now waits for its real end phrase) and 32 recorded live for the stress cases with `npm run eval:record:missing`, which keeps the recorded answers and asks the model only for calls it has none for.
+From the live Haiku router, 73 recorded answers are replayed in CI: 43 from the first round (the 44th, for `fm-022`, is no longer asked for, because that order now waits for its real end phrase) and 30 recorded live for the stress cases with `npm run eval:record:missing`, which keeps the recorded answers and asks the model only for calls it has none for. Two more, the cut-in sorts for `fm-163` and `fm-164`, were dropped once PO ruling R2 stopped those utterances cutting in.
 
 - `fm-069`: "cap the backoff at one minute" in the payment webhook session was given the `odd` trade (a small quick job) instead of `fix`, so Cookie took it instead of Bones.
 - `fm-145`, `fm-146` ("add a footer") and `fm-173`, `fm-174` ("set the exit message to over and out") were given `odd` instead of `build`. Both readings are defensible for jobs this small; the labels are kept as written.

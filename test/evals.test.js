@@ -10,6 +10,7 @@ import { parse, nearEnd, quotedEnd } from '../src/prowords.js';
 import { makeRouter } from '../src/router.js';
 import { setExporter, memoryExporter, attr } from '../src/trace.js';
 import { metrics } from '../evals/calibrate.js';
+import { judgePrompt, ROLES, RUBRIC } from '../evals/judge.js';
 
 const pack = JSON.parse(readFileSync(new URL('../packs/pirate.json', import.meta.url), 'utf8'));
 const PROJECTS = [{ name: 'galley-api', cwd: '/p/galley-api', spoken: 'galley api' }];
@@ -45,7 +46,8 @@ test('noise: a phantom "Thank you" after the end phrase or a command is dropped'
 });
 
 test('noise: doubled commands and stuttered end phrases', () => {
-  assert.equal(parse('Aye aye, aye aye.', pack).intent, 'yes');
+  // R16: a repeated yes is not a yes.
+  assert.equal(parse('Aye aye, aye aye.', pack).intent, null);
   assert.equal(parse('Parrot, parrot.', pack).intent, 'repeat');
   assert.equal(parse('no no', pack).intent, null, 'everyday words stay inert when doubled');
   assert.deepEqual(parse('In anchor cli bump the dependencies, uh, fire the cannons, fire the cannons.', pack),
@@ -125,7 +127,7 @@ test('noise: a quoted end phrase is part of the order, not its end', async () =>
   assert.deepEqual(n.routed, ['In galley api change the sign off message to over and out.']);
 });
 
-test('crosstalk: a passer-by over a report is held, not cut in; the operator still cuts in', async () => {
+test('crosstalk: over a report only avast cuts in; a barge-in word pauses, nothing else acts', async () => {
   const report = (n) => {
     const t = n.radio.store.createThread({ project: 'galley-api', cwd: '/p/galley-api', title: 'Fix login timeout', role: 'fix', callsign: 'Bones' });
     n.radio.store.enqueue({ kind: 'report', threadId: t.id, brief: { headline: 'Fixed the login timeout. All tests pass.', details: ['The session lifetime is now thirty minutes.'], ask: 'Shall I commit it?' } });
@@ -133,54 +135,49 @@ test('crosstalk: a passer-by over a report is held, not cut in; the operator sti
   };
   const events = (n) => { const ev = []; const out = n.radio.out; n.radio.out = (e) => { ev.push(e); out(e); }; return ev; };
 
-  // fm-049: a stranger's sentence pauses the report but does not stop it or become an order.
-  const a = net();
-  report(a);
-  const ev = events(a);
-  await a.hear('parley');
-  await a.hear("Yeah, I'll be there at six.");
-  assert.ok(!a.tones.includes('stop'), 'not an interrupt');
-  assert.equal(a.radio.draft, null, 'not kept as an order');
-  assert.equal(a.radio.mode, 'briefing', 'the report is still on the air');
-  assert.ok(ev.some((e) => e.type === 'pause'));
-  // Nothing more is said: the burst is dropped and playback carries on.
-  const before = ev.length;
-  await a.radio.dropped();
-  assert.ok(ev.slice(before).some((e) => e.type === 'resume'));
-  assert.equal(a.radio.crosstalk, null);
+  // fm-049, fm-164, fm-165, fm-168: a stranger, the operator without "avast", an
+  // order, a command word: greyed out and ignored; the report stays on the air.
+  for (const said of ["Yeah, I'll be there at six.", 'The session lifetime should be an hour, fire the cannons.', 'Stow it.',
+    'All tests pass, said the teacher, so we went home.', 'Bones, leave it uncommitted.', 'Aye aye.']) {
+    const a = net();
+    report(a);
+    const ev = events(a);
+    await a.hear('parley');
+    await a.hear(said);
+    assert.ok(!a.tones.includes('stop'), `not an interrupt: ${said}`);
+    assert.equal(a.radio.draft, null, `not kept as an order: ${said}`);
+    assert.equal(a.radio.mode, 'briefing', `the report is still on the air: ${said}`);
+    assert.equal(a.radio.store.queue.length, 1, `the report is still waiting: ${said}`);
+    assert.ok(ev.some((e) => e.type === 'heard' && e.ignored), `shown greyed out: ${said}`);
+  }
 
-  // The quiet timer drops it too.
+  // fm-162, fm-163: a barge-in word holds playback paused, but is not acted on.
   const b = net();
   b.radio.config.crosstalkMs = 5;
   report(b);
   const evb = events(b);
   await b.hear('parley');
-  await b.hear('Did you see the game last night?');
+  await b.hear('Wait, commit it to a branch first, fire the cannons.');
+  assert.ok(evb.some((e) => e.type === 'pause'));
+  assert.ok(!b.tones.includes('stop'));
+  assert.equal(b.radio.draft, null);
+  assert.equal(b.radio.mode, 'briefing');
+  // Quiet: the hold is dropped and playback carries on.
   await new Promise((r) => setTimeout(r, 30));
   await b.radio.chain;
   assert.ok(evb.some((e) => e.type === 'resume'));
-  assert.ok(!b.tones.includes('stop'));
+  assert.equal(b.radio.crosstalk, null);
 
-  // The operator, even after a stray burst: anything on the report, a crew member, a ship or a barge-in word cuts in.
-  for (const said of ['Hang on, I wanted it at sixty.', 'The session lifetime should be an hour.', 'Bones, leave it uncommitted.', 'In galley api also add a test.']) {
-    const c = net();
-    report(c);
-    await c.hear('parley');
-    await c.hear('Yeah, see you then.');
-    assert.ok(!c.tones.includes('stop'), `held before: ${said}`);
-    await c.hear(said);
-    assert.ok(c.tones.includes('stop'), `cuts in: ${said}`);
-    assert.deepEqual(c.radio.draft, [said], 'the stray burst is not glued to the order');
-    assert.equal(c.radio.crosstalk, null);
-  }
-  // A held burst never blocks a command or the interrupt word.
+  // The interrupt word always cuts in, after a held barge-in word too.
   const d = net();
   report(d);
   await d.hear('parley');
-  await d.hear('Sure, sounds good to me.');
+  await d.hear('Hang on.');
   await d.hear('Avast.');
   assert.ok(d.tones.includes('stop'));
-  // Typed text is never crosstalk.
+  assert.equal(d.radio.crosstalk, null);
+
+  // Typed text is never speech over the dispatcher.
   const e = net();
   report(e);
   await e.hear('parley');
@@ -248,4 +245,31 @@ test('calibration: confusion matrix, TPR, TNR and Cohen\'s kappa', () => {
   const po = 38 / 42; const pe = (22 * 22 + 20 * 20) / (42 * 42);
   assert.ok(Math.abs(m.kappa - (po - pe) / (1 - pe)) < 1e-9);
   assert.equal(metrics([{ label: 'pass', verdict: 'pass' }, { label: 'fail', verdict: 'fail' }]).kappa, 1);
+});
+
+test('calibration: the hard split is well formed and keeps its near-miss pairs honest', () => {
+  const rows = readFileSync(new URL('../evals/hard-negatives.jsonl', import.meta.url), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.ok(rows.length >= 32, `hard split has ${rows.length} traces`);
+  assert.equal(new Set(rows.map((r) => r.id)).size, rows.length, 'ids are unique');
+  for (const r of rows) {
+    assert.ok(['pass', 'fail'].includes(r.label), r.id);
+    assert.ok(['dev', 'test'].includes(r.split), r.id);
+    assert.equal(r.label === 'fail', Boolean(r.failure), `${r.id}: a fail names its failure, a pass does not`);
+    assert.ok(r.routed.clarify || (r.routed.project && r.routed.instruction && r.routed.readback), r.id);
+    if (r.routed.role) assert.ok(r.routed.role in ROLES, `${r.id}: ${r.routed.role} is a listed crew trade`);
+    if (!r.routed.clarify) assert.ok((r.projects ?? ['galley-api', 'compass-ui', 'beacon-docs', 'tide-tables', 'anchor-cli']).includes(r.routed.project), `${r.id}: routed to a listed project`);
+  }
+  // Both labels in the hard split, so it measures false passes and false fails.
+  assert.ok(rows.some((r) => r.label === 'pass') && rows.some((r) => r.label === 'fail'));
+});
+
+test('judge: a trace with a crew trade shows the trade and every trade to choose from', () => {
+  const trace = { transcript: 'In galley api audit the auth middleware, fire the cannons.', routed: { project: 'galley-api', role: 'fix', instruction: 'Audit the auth middleware.', readback: 'Audit the auth middleware.' } };
+  const prompt = judgePrompt(trace);
+  assert.match(prompt, /crew trade: fix \(fixing a bug/);
+  for (const k of Object.keys(ROLES)) assert.match(prompt, new RegExp(`\\b${k} \\(`));
+  assert.match(RUBRIC, /Crew trade: when the routed order names a crew trade/);
+  // A trace without a trade sees exactly what it saw before, so its recorded verdict key is unaffected by trades.
+  const plain = judgePrompt({ ...trace, routed: { ...trace.routed, role: undefined } });
+  assert.doesNotMatch(plain, /[Cc]rew trade/);
 });

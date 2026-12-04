@@ -1,9 +1,9 @@
 {
-  "_about": "Pirate pack. You are the captain, each agent thread is one of the crew, and the dispatcher is your first mate. The first phrase in each list is the one the dispatcher itself says when it prompts you; the rest are aliases. Phrases are matched after lowercasing and stripping punctuation (so write crows nest, not crow's nest). Only a terminator ends a transmission. A command only counts when it is the whole utterance; a trailing courtesy word is allowed: 'aye aye, captain'.",
+  "_about": "Pirate pack. You are the captain, each agent thread is one of the crew, and the dispatcher is your first mate. The first phrase in each list is the one the dispatcher itself says when it prompts you; the rest are aliases. Phrases are matched after lowercasing and stripping punctuation (so write crows nest, not crow's nest). Only a terminator ends a transmission. A command only counts when it is the whole utterance; a trailing courtesy word is allowed: 'aye aye, captain'. notYes lists sounds close to yes that are not one ('i i'): said on their own they are asked again, never a yes, an order or the start of dictation. nearYes lists words that sound like agreement but are not yes ('aye', 'affirmative'; with courtesy words, or a phantom 'bye'): over an approval waiting for its answer they are asked again with the whole headline, never a yes or the start of dictation.",
   "terminators": ["fire the cannons", "over and out"],
   "courtesy": ["over", "matey", "captain"],
   "commands": {
-    "yes": ["aye aye", "aye", "affirmative"],
+    "yes": ["aye aye"],
     "no": ["walk the plank", "belay that", "belay", "scratch that", "negative"],
     "next": ["parley", "weigh anchor"],
     "more": ["more grog"],
@@ -20,9 +20,21 @@
   "newProject": ["maiden voyage"],
   "newThread": ["set sail"],
   "callsigns": ["Kraken", "Galleon", "Sparrow", "Blackbeard", "Corsair", "Flint", "Barnacle", "Cutlass", "Doubloon", "Scallywag", "Buccaneer", "Tortuga", "Musket", "Plunder", "Maelstrom", "Siren", "Leviathan", "Albatross", "Marauder", "Crossbones", "Trident", "Calypso", "Privateer", "Scurvy", "Lagoon", "Bounty"],
+  "soundalikes": {
+    "_about": "Words that sound like part of a command word. Only used to keep these words out of what an agent has the First Mate say, never to hear the captain.",
+    "eye": "aye",
+    "ay": "aye",
+    "ai": "aye",
+    "i": "aye",
+    "ayeaye": "aye aye",
+    "eyeeye": "aye aye",
+    "avasst": "avast",
+    "avaast": "avast"
+  },
+  "notYes": ["i i"],
+  "nearYes": ["aye", "affirmative", "aye bye"],
   "mishearings": {
     "eye eye": "aye aye",
-    "i i": "aye aye",
     "ay ay": "aye aye",
     "parlay": "parley",
     "a hoy": "ahoy",
@@ -112,7 +124,6 @@
       "{callsign} has yer leave."
     ],
     "denied": "{callsign} is denied.",
-    "deniedWithNote": "{callsign} is denied, with yer orders.",
     "noted": ["Aye.", "Aye, captain.", "Noted, captain.", "Very good, captain.", "Logged."],
     "signedOff": [
       "{callsign} rests with Davy Jones.",
