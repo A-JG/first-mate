@@ -105,6 +105,8 @@ export class Radio {
     this.doneUpTo = 0;
     this.onAir = null;
     this.speakers = 0;
+    this.reporting = false; // a speaker has reported playback (so its lines are in flight until done)
+    this.typing = false; // the utterance being handled was typed
     this.interrupted = null; // { line, at, itemId }
     this.lastPick = new Map();
     this.userTalking = false; // the recogniser hears the operator right now
@@ -156,7 +158,9 @@ export class Radio {
     const id = ++this.seq;
     const text = rich.replace(/`/g, '');
     this.lastSaid = rich;
-    this.armed = meta.arm && meta.itemId ? { itemId: meta.itemId, lineId: id, heard: !this.speakers } : null;
+    // `listened`: said to a speaker, not in answer to something typed at the
+    // screen: the operator is following it by ear.
+    this.armed = meta.arm && meta.itemId ? { itemId: meta.itemId, lineId: id, heard: !this.speakers, listened: Boolean(this.speakers) && !this.typing } : null;
     // A report is read in the voice of the crew member who wrote it.
     const item = meta.itemId && this.store.queue.find((i) => i.id === meta.itemId);
     const speaker = meta.speaker ?? (item ? this.store.thread(item.threadId)?.callsign : null) ?? null;
@@ -198,14 +202,20 @@ export class Radio {
   // ---- playback ----
   // The speaking device reports: start / range (at = character offset) / done / stopped.
   playback({ id, state, at = 0 }) {
+    // Speakers here report progress: from now on a line said while one is
+    // connected is still playing until it is reported done.
+    this.reporting = true;
     if (state === 'start' || state === 'range') {
+      // A report that comes with no speaker registered is from one that has
+      // dropped: the line stopped where it says, short of its end.
+      if (!this.speakers) this.#cutShort(id);
       this.onAir = { id, at };
       this.doneUpTo = Math.max(this.doneUpTo, id - 1);
     } else if (state === 'done' || state === 'stopped') {
       this.doneUpTo = Math.max(this.doneUpTo, id);
       if (this.onAir && this.onAir.id <= id) this.onAir = null;
       // A headline cut short was not heard whole; one played to its end was.
-      if (state === 'stopped' && this.armed && id >= this.armed.lineId) this.armed = null;
+      if (state === 'stopped') this.#cutShort(id);
       if (state === 'done' && this.armed && id >= this.armed.lineId) this.armed.heard = true;
       // The paused line finished after all (a speaker that cannot pause).
       if (this.paused?.line && id >= this.paused.line.id) this.paused = null;
@@ -301,17 +311,30 @@ export class Radio {
   }
 
   // A speaker that drops or is switched off mid-line stops that line where it
-  // was: nothing more of it is heard, so nothing is paused or held over it.
-  // The approval invariant needs no special case for it: a headline is
-  // approved only once a speaker reported it played to its end (see above).
+  // was, like a "stopped" report: a headline on the air is cut short, and
+  // nothing is paused or held over it. One not yet reported on stays unheard,
+  // so only a typed yes (at the screen) can take it (see the invariant above).
   setSpeakers(n) {
     this.speakers = n;
     if (!n) {
+      // Playback stops where it was: a headline on the air is cut short, and
+      // so is one not yet reported done that the operator was following by
+      // ear, or on speakers that report their progress. Only a headline asked
+      // for at the keyboard, on speakers that never report, is taken as read
+      // on the screen.
+      if (this.onAir) this.#cutShort(this.onAir.id);
+      if (this.armed && !this.armed.heard && (this.reporting || this.armed.listened)) this.#cutShort(this.armed.lineId);
       this.doneUpTo = this.seq;
       this.onAir = null;
       this.paused = null;
       this.#clearCrosstalk();
     }
+  }
+
+  // Playback of line `id` (and what came before it) stopped before its end:
+  // an approval headline among them was not heard whole.
+  #cutShort(id) {
+    if (this.armed && id >= this.armed.lineId) this.armed = null;
   }
 
   speaking() {
@@ -383,7 +406,8 @@ export class Radio {
     };
     return withSpan('firstmate.radio.hear', attrs, async (span) => {
       this.heard = null;
-      await this.#hear(text, opts);
+      this.typing = !opts.voice;
+      try { await this.#hear(text, opts); } finally { this.typing = false; }
       span.setAttributes({
         'firstmate.routing.intent': this.heard?.intent ?? 'none',
         'firstmate.routing.ended': Boolean(this.heard?.ended),
