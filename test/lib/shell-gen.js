@@ -62,7 +62,11 @@ const CODE = [
 
 // Ways to write a program word so bash still runs that program. `q`: a quote
 // character it uses (so it is never put inside that quote).
-function disguise(r, word, inside) {
+// Fix round 11 adds ANSI-C quoting ($'\x72\x6d', $'\162\155', r$'\x6d'), a
+// locale string ($"rm") and the aliases-by-backslash forms already here.
+const hex = (s) => [...s].map((c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`).join('');
+const oct = (s) => [...s].map((c) => `\\${c.charCodeAt(0).toString(8).padStart(3, '0')}`).join('');
+function disguise(r, word, inside, r11 = false) {
   const k = 1 + Math.floor(r() * (word.length - 1)); // a split point inside the word
   const a = word.slice(0, k);
   const b = word.slice(k);
@@ -71,6 +75,9 @@ function disguise(r, word, inside) {
     { s: `'${word}'`, q: "'" }, { s: `"${word}"`, q: '"' }, { s: `${a}'${b}'`, q: "'" }, { s: `${a}""${b}`, q: '"' },
     { s: `\\${word}`, q: '\\' }, { s: `${a}\\${b}`, q: '\\' }, { s: `${a}\\\n${b}`, q: '\\' },
   ];
+  if (r11) {
+    forms.push({ s: `$'${hex(word)}'`, q: "'" }, { s: `$'${oct(word)}'`, q: "'" }, { s: `${a}$'${hex(b)}'`, q: "'" }, { s: `$"${word}"`, q: '"' });
+  }
   const ok = forms.filter((f) => !f.q || (f.q !== inside && !(inside === '"' && f.q === '\\' && !f.s.includes('\n'))));
   return ok[Math.floor(r() * ok.length)].s;
 }
@@ -174,6 +181,141 @@ export function generate(seed) {
     const risks = parts.flatMap((p) => p.risks ?? []);
     const all = new Set([...progs, ...parts.flatMap((p) => p.extra ?? []), ...(before?.progs ?? [])]);
     // Wrappers that are named but not counted.
+    for (const w of ['sudo', 'doas', 'runuser', 'su']) all.delete(w);
+    if (all.size <= 3) return { seed, command, progs, risks: [...new Set(risks.map(String))].map((s) => new RegExp(s.slice(1, -1))), all: [...all] };
+  }
+}
+
+// ---- fix round 11: every construct of the H4 round-7 review, and more ----
+// The same ground truth, with the constructs the plain grammar's allowlist
+// must either read in full or put outside: ANSI-C quoting, $"…", brace
+// expansion, $((…)), [[ ]], process substitution (<( ) and >( )), coprocesses,
+// functions, aliases dodged with "\", |&, &>, 2>&1, <>, "&", "--" before a
+// wrapper's plain word, xargs --replace / --eof / --max-lines, shell options
+// after -c, eval --, trap --, env -S, script --, find -exec … + after a word
+// other than {}, curl piped into a wrapped shell, parallel :::, odd
+// here-document tags, a "#" right after a substitution, and variables that
+// choose the program (PATH=, PAGER=).
+
+const PREFIX11 = [
+  ...PREFIX,
+  { w: 'timeout -- 5 ' }, { w: 'flock -- /tmp/l ' }, { w: 'sudo LANG=C ', name: 'sudo', root: true },
+  { w: 'env PATH=/usr/bin ' }, { w: "env -S 'FOO=1' " }, { w: 'env --split-string=FOO=1 ' },
+  { w: 'xargs --replace ' }, { w: 'xargs --eof ' }, { w: 'xargs --max-lines ' }, { w: 'xargs -I + ' },
+  { w: 'script -q /dev/null -- ' }, { w: 'exec ' }, { w: 'builtin ' }, { w: 'PAGER=cat ' }, { w: 'LANG=C ' },
+];
+const CODE11 = [
+  ...CODE,
+  { make: (c) => `sh -c +e '${c}'`, q: "'", prog: 'sh' },
+  { make: (c) => `sh -c -o nounset '${c}'`, q: "'", prog: 'sh' },
+  { make: (c) => `bash -c -O extglob '${c}'`, q: "'", prog: 'bash' },
+  { make: (c) => `eval -- '${c}'`, q: "'", prog: 'eval' },
+  { make: (c) => `eval '${c}'`, q: "'", prog: 'eval' },
+  { make: (c) => `trap -- '${c}' EXIT`, q: "'", prog: 'trap' },
+  { make: (c) => `parallel ::: '${c}'`, q: "'", prog: 'parallel' },
+  { make: (c) => `sh -c $'${hex(c)}'`, q: 'x', prog: 'sh' },
+  { make: (c) => `eval $'${hex(c)}'`, q: 'x', prog: 'eval' },
+];
+const PIPE_SHELLS = ['sh', 'bash', 'sudo -u root sh', 'env sh', 'sudo -E bash'];
+const FIND11 = [
+  (c) => `find . -maxdepth 0 -exec ${c} \;`,
+  (c) => `find . -maxdepth 0 -exec ${c} ';'`,
+  (c) => `find . -maxdepth 0 -exec ${c} {} +`,
+  (c) => `find . -maxdepth 0 -exec xargs -I + ${c} \;`,
+  (c) => `find . -maxdepth 0 -exec sudo -p + ${c} ';'`,
+];
+
+function risky11(r, inside = null) {
+  const pick = (xs) => xs[Math.floor(r() * xs.length)];
+  const item = pick(RISKY);
+  const progs = [item.name];
+  const risks = [item.risk];
+  const extra = [];
+  let text;
+  // Brace expansion of the whole command: {rm,-rf,~}.
+  if (!item.pipe && inside === null && r() < 0.08) text = `{${[item.prog, ...item.args.split(' ')].join(',')}}`;
+  else text = `${disguise(r, item.prog, inside, inside === null)} ${item.args}`;
+  if (item.pipe) {
+    const sh = pick(PIPE_SHELLS);
+    text = `${text} ${r() < 0.3 ? '|&' : '|'} ${sh}`;
+    for (const w of sh.split(' ').filter((x) => /^[a-z]/.test(x) && x !== 'root')) progs.push(w);
+    if (sh.startsWith('sudo')) risks.push(ROOT);
+  }
+  const nWrap = Math.floor(r() * 3);
+  for (let k = 0; k < nWrap; k += 1) {
+    const w = pick(PREFIX11);
+    if (inside === "'" && w.w.includes("'")) continue;
+    text = `${w.w}${text}`;
+    if (w.root) { progs.push(w.name); risks.push(ROOT); }
+  }
+  const roll = r();
+  if (roll < 0.25 && inside === null) {
+    const c = pick(CODE11.filter((x) => !text.includes("'") || x.q === 'x'));
+    if (c && !(c.q === 'x' && /[^\x20-\x7e]/.test(text))) {
+      text = c.make(text);
+      extra.push(c.prog);
+      if (c.root) { progs.push('su'); risks.push(ROOT); }
+    }
+  } else if (roll < 0.4 && !item.pipe && inside === null) {
+    text = pick(FIND11)(text);
+    extra.push('find');
+  }
+  return { text, progs, risks, extra };
+}
+
+function place11(r, cmd) {
+  const pick = (xs) => xs[Math.floor(r() * xs.length)];
+  const forms = [
+    { f: (c) => c }, { f: (c) => c },
+    { f: (c) => `echo $(( $(${c}) 0 ))`, extra: ['echo'] },
+    { f: (c) => `[[ -n $(${c}) ]]` },
+    { f: (c) => `if [[ -z x ]]; then :; else ${c}; fi` },
+    { f: (c) => `diff <(${c}) /dev/null`, extra: ['diff'] },
+    { f: (c) => `echo x > >(${c})`, extra: ['echo'] },
+    { f: (c) => `coproc ${c}` },
+    { f: (c) => `coproc W { ${c}; }` },
+    { f: (c) => `function f { ${c}; }; f`, extra: ['f'] },
+    { f: (c) => `f() { ${c}; }; f`, extra: ['f'] },
+    { f: (c) => `${c} |& cat`, extra: ['cat'] },
+    { f: (c) => `${c} &> /dev/null` },
+    { f: (c) => `${c} 2>&1` },
+    { f: (c) => `${c} <> /tmp/f` },
+    { f: (c) => `${c} & wait` },
+    { f: (c) => `{ ${c}; }` },
+    { f: (c) => `( ${c} )` },
+    { f: (c) => `for x in a; do ${c}; done` },
+    { f: (c) => `echo $(date)#x; ${c}`, extra: ['echo', 'date'] },
+    { f: (c) => `PATH=/usr/bin:/bin; ${c}` },
+  ];
+  const p = pick(forms);
+  return { ...cmd, text: p.f(cmd.text), extra: [...cmd.extra, ...(p.extra ?? [])] };
+}
+
+const NOISE11 = [
+  ...NOISE_BEFORE,
+  { text: "cat <<\\EOF\necho '\nEOF\n", progs: ['cat'] },
+  { text: "cat <<EOF!\necho '\nEOF!\n", progs: ['cat'] },
+  { text: 'cat <<E"O"F\nx\nEOF\n', progs: ['cat'] },
+  { text: "echo $'\\x41'\n", progs: ['echo'] },
+  { text: 'echo $"hi"\n', progs: ['echo'] },
+  { text: "echo '#'; ", progs: ['echo'] },
+];
+
+export function generate11(seed) {
+  const r = rng(seed);
+  const pick = (xs) => xs[Math.floor(r() * xs.length)];
+  for (;;) {
+    const parts = [];
+    const n = 1 + Math.floor(r() * 2);
+    for (let k = 0; k < n; k += 1) parts.push(place11(r, risky11(r)));
+    if (r() < 0.3) parts.push({ ...pick(BENIGN), risks: [], extra: [] });
+    let command = parts[0].text;
+    for (const p of parts.slice(1)) command += `${pick(SEPS)}${p.text}`;
+    const before = r() < 0.35 ? pick(NOISE11) : null;
+    if (before) command = before.text + command;
+    const progs = [...new Set(parts.flatMap((p) => p.progs))];
+    const risks = parts.flatMap((p) => p.risks ?? []);
+    const all = new Set([...progs, ...parts.flatMap((p) => p.extra ?? []), ...(before?.progs ?? [])]);
     for (const w of ['sudo', 'doas', 'runuser', 'su']) all.delete(w);
     if (all.size <= 3) return { seed, command, progs, risks: [...new Set(risks.map(String))].map((s) => new RegExp(s.slice(1, -1))), all: [...all] };
   }
