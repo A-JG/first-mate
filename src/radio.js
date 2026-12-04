@@ -520,8 +520,11 @@ export class Radio {
 
     // Heard as a yes, but not one of its exact forms ("aye aye aye aye", "aye
     // aye, fire the cannons", "Aye aye! Bye bye."): never a yes, and never an
-    // order either. Asked again.
-    if (p.notYes && !this.draft) {
+    // order either. Asked again. A near yes ("Aye.", "Affirmative.", "Aye
+    // bye.") over an approval waiting for its answer is asked again too, with
+    // the whole headline: it never opens a transmission there.
+    const approvalWaits = this.mode === 'briefing' && this.current?.kind === 'approval';
+    if ((p.notYes || (p.nearYes && approvalWaits)) && !this.draft) {
       this.heard = { ...this.heard, intent: null, reask: true };
       if (this.mode === 'briefing' || this.mode === 'confirming') return this.#reask();
       return this.say(this.#t(this.store.queue.length ? 'hintNext' : 'nothingWaiting'));
