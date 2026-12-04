@@ -2,6 +2,7 @@
 import { basename, join } from 'node:path';
 import { readdirSync, readFileSync } from 'node:fs';
 import { scrub } from './prowords.js';
+import { WRAPPERS, wrapped, check, hereTag } from './plain.js';
 
 // When no pack is given, an agent's claim is cleaned of the radio words of
 // every bundled pack, so it is safe whichever one the dispatcher speaks.
@@ -75,64 +76,19 @@ export function speakable(s) {
 
 
 // ---- shell commands, read for an approval ----
-// Programs that run another program given to them: the one named first is not
-// the one that does the work. Both are named. For each: `opts`, the short
-// options that take a value (joined on, "-uroot", or the next word);
-// `flags`, the short options that take none; `long` / `longFlags`, the same
-// for long options; `code`, the option that hands it code as a string; and
-// `positional`, how many plain words come before the program it runs (they
-// may be mixed with options: "flock /tmp/l -c CODE"). `shell`: what follows
-// is not a program it runs but a user name and the arguments of that user's
-// shell (su; runuser without -u), or a file name (script). `assign`: it takes
-// NAME=value words before the program (env, sudo).
-// An option not listed here puts the line outside the plain grammar: it is
-// read as one this reader can't read in full.
-const WRAPPERS = {
-  sudo: {
-    opts: 'ugCDhpRrtUT', flags: 'AbEeHiKklnPSsVv', assign: true,
-    long: ['user', 'group', 'close-from', 'chdir', 'host', 'prompt', 'role', 'type', 'other-user', 'command-timeout', 'chroot'],
-    longFlags: ['askpass', 'background', 'preserve-env', 'edit', 'set-home', 'login', 'remove-timestamp', 'reset-timestamp', 'list', 'non-interactive', 'preserve-groups', 'stdin', 'shell', 'validate', 'bell'],
-  },
-  doas: { opts: 'uC', flags: 'nsL' },
-  su: {
-    opts: 'sgGwc', flags: 'lmpfP', code: 'c', shell: true,
-    long: ['command', 'session-command', 'shell', 'group', 'supp-group', 'whitelist-environment'], longFlags: ['login', 'preserve-environment', 'pty', 'fast'],
-  },
-  runuser: {
-    opts: 'ugGswc', flags: 'lmpfP', code: 'c', shell: true,
-    long: ['user', 'command', 'session-command', 'shell', 'group', 'supp-group', 'whitelist-environment'], longFlags: ['login', 'preserve-environment', 'pty', 'fast'],
-  },
-  env: { opts: 'uCSa', flags: 'i0v', code: 'S', assign: true, long: ['unset', 'chdir', 'split-string', 'argv0'], longFlags: ['ignore-environment', 'null', 'debug'] },
-  xargs: {
-    opts: 'IndPLsaEd', flags: '0rtpx', long: ['max-args', 'max-lines', 'replace', 'delimiter', 'max-procs', 'max-chars', 'arg-file', 'eof', 'process-slot-var'],
-    longFlags: ['null', 'no-run-if-empty', 'verbose', 'interactive', 'exit', 'open-tty'],
-  },
+// The wrapper table and how its options are read are shared with the plain
+// grammar (src/plain.js), so the check and the reader agree on where the
+// program a wrapper runs starts. The reader also knows a few wrappers the
+// plain grammar does not take (a line with one is outside it): they are read
+// only so the whole-text scan finds the risks of what they run.
+const READ_WRAPPERS = {
+  ...WRAPPERS,
   parallel: { opts: 'jSa', long: ['jobs', 'sshlogin', 'arg-file'] },
-  nohup: {},
-  nice: { opts: 'n', long: ['adjustment'] },
-  ionice: { opts: 'cnp', flags: 't', long: ['class', 'classdata', 'pid'], longFlags: ['ignore'] },
-  timeout: { opts: 'sk', flags: 'v', long: ['signal', 'kill-after'], longFlags: ['preserve-status', 'foreground', 'verbose'], positional: 1 },
-  exec: { opts: 'a', flags: 'cl' },
-  command: { flags: 'p' },
-  builtin: {},
-  time: { opts: 'fo', flags: 'pvaq', long: ['format', 'output'], longFlags: ['portability', 'verbose', 'append', 'quiet'] },
   watch: { opts: 'nq', flags: 'tbecgxpwd', long: ['interval'], longFlags: ['no-title', 'beep', 'errexit', 'chgexit', 'exec', 'precise', 'no-wrap', 'differences', 'color', 'no-color'] },
-  stdbuf: { opts: 'ioe', long: ['input', 'output', 'error'] },
-  setsid: { flags: 'cfw', longFlags: ['ctty', 'fork', 'wait'] },
-  chroot: { positional: 1, long: ['userspec', 'groups'], longFlags: ['skip-chdir'] },
-  flock: { opts: 'wEc', flags: 'sxunoFv', code: 'c', long: ['wait', 'timeout', 'conflict-exit-code', 'command'], longFlags: ['shared', 'exclusive', 'unlock', 'nonblock', 'nb', 'close', 'no-fork', 'verbose'], positional: 1 },
-  unbuffer: { flags: 'p' },
-  chrt: { opts: 'TPD', flags: 'abdfiorRmpv', positional: 1 },
-  taskset: { flags: 'acp', positional: 1 },
-  script: {
-    opts: 'EIOTBc', flags: 'aefqk', code: 'c', shell: true,
-    long: ['echo', 'log-in', 'log-out', 'log-timing', 'log-io', 'command'], longFlags: ['append', 'return', 'flush', 'force', 'quiet'],
-  },
   strace: { opts: 'oepsSuIEbX', flags: 'fFcCdhiqrtTvVwxyzZDk', long: ['output', 'user', 'env'] },
   busybox: {},
+  pkexec: { opts: 'u', long: ['user'], longFlags: ['keep-cwd', 'disable-internal-agent'] },
 };
-// Long options that hand a wrapper code as a string.
-const CODE_LONG = /^--(command|session-command|split-string)(=|$)/;
 const AS_ROOT = new Set(['sudo', 'doas', 'su', 'runuser']);
 // Shell grammar: the word after one of these is a program.
 const CONTROL = new Set(['if', 'then', 'else', 'elif', 'fi', 'while', 'until', 'do', 'done', 'esac', 'coproc', '{', '}', '(', ')', '!']);
@@ -356,11 +312,11 @@ export function readShell(command) {
         cur.code = true;
         if (op === '<<<') { marks.add('herestring'); redirect = 'str'; continue; }
         marks.add('heredoc');
-        // Only a plain word (quoted whole, or not at all) is read as the tag.
-        // Anything else and the body is read as commands, since bash may end
-        // it somewhere else.
-        const m = /^(-)?[ \t]*(?:([A-Za-z0-9_]+)|'([A-Za-z0-9_]+)'|"([A-Za-z0-9_]+)")(?=[\s;|&<>)]|$)/.exec(src.slice(j));
-        if (m) { waiting.push({ tag: m[2] ?? m[3] ?? m[4], strip: Boolean(m[1]) }); i = j + m[0].length - 1; } else {
+        // The tag as bash reads it (hereTag, shared with the plain grammar).
+        // One it does not take, and the body is read as commands, since bash
+        // may end it somewhere else (the line is outside the plain grammar).
+        const m = hereTag(src, j);
+        if (m) { waiting.push({ tag: m.tag, strip: m.strip }); i = m.end - 1; } else {
           marks.add('oddtag');
           redirect = 'doc';
         }
@@ -477,60 +433,6 @@ const said = saidIn(60);
 const list = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 const ordinal = (n) => (n === 1 ? 'one more' : `${n} more`);
 
-// Where the program a wrapper runs starts; the code it was handed as a
-// string, if any (su -c, flock -c, script -c, env -S), as the index of that
-// word; and whether an option was one the table does not know.
-function wrapped(base, w, i) {
-  const spec = WRAPPERS[base];
-  let k = i;
-  let code = null;
-  let rest = w.length; // the words after the code string
-  let unknown = false;
-  let positional = spec.positional ?? 0;
-  // su, runuser (without -u) and script run a shell: the words after their
-  // options go to it, so nothing after is a program.
-  const shell = spec.shell && !(base === 'runuser' && w.slice(i).some((x) => /^-[lmpfP]*u/.test(x) || /^--user(=|$)/.test(x)));
-  const takesLong = (name) => spec.long?.includes(name);
-  while (k < w.length) {
-    const x = w[k];
-    if (x === '--') { k++; if (shell) continue; break; }
-    if (spec.assign && ASSIGN.test(x)) { k++; continue; }
-    if (x === '-' && (base === 'su' || base === 'env')) { k++; continue; } // su -: a login shell; env -: -i
-    if (/^-[^-]/.test(x)) {
-      // A cluster ("-vu root", "-uroot"): letters until the first that takes
-      // a value; the rest of the word is that value, or else the next word is.
-      const letters = x.slice(1);
-      let step = 1;
-      for (let p = 0; p < letters.length; p++) {
-        const takes = spec.opts?.includes(letters[p]);
-        if (!takes && !spec.flags?.includes(letters[p])) unknown = true;
-        if (takes) {
-          if (spec.code && letters[p] === spec.code) {
-            code = p === letters.length - 1 ? (w[k + 1] ?? '') : letters.slice(p + 1);
-            rest = p === letters.length - 1 ? k + 2 : k + 1;
-          }
-          if (p === letters.length - 1) step = 2;
-          break;
-        }
-      }
-      k += step;
-      continue;
-    }
-    if (/^--./.test(x)) {
-      const long = x.slice(2).replace(/=.*/, '');
-      if (!takesLong(long) && !spec.longFlags?.includes(long)) unknown = true;
-      const next = !x.includes('=') && takesLong(long);
-      if (spec.code && CODE_LONG.test(x)) { code = next ? (w[k + 1] ?? '') : x.slice(x.indexOf('=') + 1); rest = next ? k + 2 : k + 1; }
-      k += next ? 2 : 1;
-      continue;
-    }
-    if (shell) { k++; continue; } // the user name or file, then the shell's own arguments
-    if (positional > 0) { positional--; k++; continue; } // "timeout 5", "flock FILE": options may follow
-    break;
-  }
-  return { at: shell || code != null ? w.length : Math.min(w.length, k), code, rest, unknown };
-}
-
 // Where cp, mv, install and ln put things: -t DIR / --target-directory DIR
 // (or "=DIR", or joined on, "-tDIR"), else the last operand. `files` are the
 // other operands, with option values taken out.
@@ -580,8 +482,8 @@ function findClauses(args) {
   for (let k = 0; k < args.length; k++) {
     if (!/^-(exec|execdir|ok|okdir)$/.test(args[k])) continue;
     let end = k + 1;
-    while (end < args.length && args[end] !== ';' && args[end] !== '+') end++;
-    if (end > k + 1) out.push(args.slice(k + 1, end));
+    while (end < args.length && args[end] !== ';' && !(args[end] === '+' && args[end - 1] === '{}')) end++;
+    if (end > k + 1) out.push(args.slice(k + 1, args[end] === '+' ? end - 1 : end));
     k = end;
   }
   return out;
@@ -591,97 +493,13 @@ function findClauses(args) {
 const requote = (words) => words.map((x) => (/^[A-Za-z0-9_@%+=:,./~-]+$/.test(x) ? x : `'${x.replace(/'/g, "'\\''")}'`)).join(' ');
 
 // ---- the plain grammar ----
-// A line is read back with confidence only when it keeps to a small, plain
-// part of shell grammar (SECURITY.md, "The plain grammar"). Anything outside
-// it is "a command I can't read in full", with the risk words found by
-// scanning the whole text (see salvage()). This list is deliberately narrow:
-// a false "can't read in full" costs the operator a "more grog"; a confident
-// read-back that leaves out a step can cost a home directory.
-// Returns why the line is outside it, or null.
+// A line is read back with confidence only when it keeps to the plain grammar,
+// an allowlist (src/plain.js; SECURITY.md, "The plain grammar"). Anything
+// outside it is "a command I can't read in full", with the risk words found
+// by scanning the whole text (salvageRisks). Returns why the line is outside
+// it, or null.
 export function outsidePlain(command) {
-  const src = String(command ?? '').replace(/\r\n?/g, '\n');
-  if (/[^\x20-\x7e\t\n]/.test(src)) return 'a character outside printable ASCII';
-  const wordStart = (i) => i === 0 || /[\s;|&()<>]/.test(src[i - 1]);
-  let docs = []; // here-documents whose body starts after this line
-  for (let i = 0; i < src.length; i++) {
-    const ch = src[i];
-    const next = src[i + 1];
-    // A here-document body: plain text (no quote, backslash, backtick or
-    // substitution in it), ended by a line that is exactly its tag.
-    if (ch === '\n' && docs.length) {
-      let at = i + 1;
-      for (const { tag, strip } of docs) {
-        const lines = src.slice(at).split('\n');
-        const end = lines.findIndex((l) => (strip ? l.replace(/^\t+/, '') : l) === tag);
-        if (end < 0) return 'a here-document never ended';
-        if (/['"\\`]|[$<>]\(|\$\{/.test(lines.slice(0, end).join('\n'))) return 'a here-document with quotes, a backslash or a substitution in it';
-        for (let k = 0; k <= end; k++) at += lines[k].length + 1;
-      }
-      i = at - 2; // the newline that ends the last tag line is read next
-      docs = [];
-      continue;
-    }
-    if (ch === "'") {
-      const end = src.indexOf("'", i + 1);
-      if (end < 0) return 'a quote never closed';
-      i = end;
-      continue;
-    }
-    if (ch === '$' && next === "'") {
-      let j = i + 2;
-      while (j < src.length && src[j] !== "'") j += src[j] === '\\' ? 2 : 1;
-      if (j >= src.length) return 'a quote never closed';
-      i = j;
-      continue;
-    }
-    if (ch === '$' && next === '"') return 'locale quoting ($"…")';
-    if (ch === '"') {
-      const end = src.indexOf('"', i + 1);
-      if (end < 0) return 'a quote never closed';
-      if (/[\\`]|\$\(|\$\{(?![A-Za-z_][A-Za-z0-9_]*\})/.test(src.slice(i + 1, end))) return 'a substitution, backslash or ${…} inside double quotes';
-      i = end;
-      continue;
-    }
-    if (ch === '\\') {
-      if (next === '\n' || next === undefined) return 'a backslash-newline line continuation';
-      i++;
-      continue;
-    }
-    if (ch === '$' && next === '{' && !/^\$\{[A-Za-z_][A-Za-z0-9_]*\}/.test(src.slice(i))) return '${…} with more than a name in it';
-    if (ch === '`' || ('$<>'.includes(ch) && next === '(')) {
-      const from = ch === '`' ? i + 1 : i + 2;
-      const end = src.indexOf(ch === '`' ? '`' : ')', from);
-      if (end < 0) return 'a substitution never closed';
-      if (/['"\\`(){}#\n]|<<|\$'|(^|[\s;|&])case(?=[\s;|&]|$)/.test(src.slice(from, end))) return 'a substitution with quotes, brackets, a comment or another substitution in it';
-      i = end;
-      continue;
-    }
-    if (ch === '<' && next === '<') {
-      if (src[i + 2] === '<') return 'a here-string';
-      const m = /^(-)?[ \t]*(?:([A-Za-z0-9_]+)|'([A-Za-z0-9_]+)'|"([A-Za-z0-9_]+)")(?=[\s;|&<>)]|$)/.exec(src.slice(i + 2));
-      // A tag that is not a plain word: bash may end the body anywhere, so the
-      // reader reads every line after it as commands (readShell), and so
-      // does this check.
-      if (!m) { i += 1; continue; }
-      docs.push({ tag: m[2] ?? m[3] ?? m[4], strip: Boolean(m[1]) });
-      i += 1 + m[0].length;
-      continue;
-    }
-    if (ch === '#' && wordStart(i)) {
-      const eol = src.indexOf('\n', i) < 0 ? src.length : src.indexOf('\n', i);
-      if (/['"`\\]|\$\(/.test(src.slice(i, eol))) return 'a comment with quotes or a backslash in it';
-      i = eol - 1;
-      continue;
-    }
-    if (wordStart(i) && /^case(?=[\s;|&()]|$)/.test(src.slice(i))) return '`case`';
-  }
-  if (docs.length) return 'a here-document never ended';
-  // Paths: no "." or ".." segment (but a leading "./"), no "~user".
-  for (const tok of src.replace(/['"\\]/g, '').split(/[\s;|&<>()`=,:]+/)) {
-    if (/^~[A-Za-z0-9_+-]/.test(tok)) return 'a path into a named home (~user, ~+, ~-)';
-    if (tok.split('/').some((x, k) => x === '..' || (x === '.' && k > 0))) return 'a path with a "." or ".." in it';
-  }
-  return null;
+  return check(command)?.why ?? null;
 }
 
 // The shells whose -c code is read as a command line of its own.
@@ -694,7 +512,12 @@ const POSIX_SHELL = /^(?:(?:ba|z|da|k|a|mk|r)?sh|yash|rbash)$/;
 function analyze(command, depth = 0, { salvage = false, gate = false, loose = false } = {}) {
   const { steps, marks, writes, docs } = readShell(command);
   const reasons = new Set(marks);
-  if (gate && outsidePlain(command)) reasons.add('unbalanced');
+  const verdict = gate ? check(command) : null;
+  if (verdict) reasons.add('outside');
+  // Read whole, but a program, subcommand or variable name in it is not one
+  // the tables list: its programs are named. Only for the line itself, never
+  // for a code string inside it (that reason is not passed up).
+  if (verdict?.kind === 'program') reasons.add('unknown');
   const programs = []; // a name, or null for one that cannot be named
   // Per program: 'wrapper' (sudo, env, timeout, xargs...: not counted as a
   // program), 'wrapped' (what a wrapper runs: always named) or 'plain'.
@@ -714,7 +537,7 @@ function analyze(command, depth = 0, { salvage = false, gate = false, loose = fa
     programs.push(...inner.programs);
     roles.push(...inner.roles.map((x) => (x === 'plain' ? 'wrapped' : x)));
     risks.push(...inner.risks);
-    for (const x of inner.reasons) if (x !== 'bare') reasons.add(x);
+    for (const x of inner.reasons) if (x !== 'bare' && x !== 'unknown') reasons.add(x);
     texts.push(...inner.texts);
     writeTo.push(...inner.writes);
   };
@@ -748,15 +571,25 @@ function analyze(command, depth = 0, { salvage = false, gate = false, loose = fa
       if (OPAQUE.test(r[i]) && name !== '[') { reasons.add('opaque'); add(null, wrappedRole()); i = w.length; break; }
       const base = basename(name);
       if (QUOTED.test(r[i])) reasons.add('unbalanced');
-      if (WRAPPERS[base]) {
+      if (READ_WRAPPERS[base]) {
         reasons.add('wrapper');
         if (ESCAPED.test(r[i])) reasons.add('opaque');
         if (AS_ROOT.has(base)) risks.push('runs as root');
         add(ESCAPED.test(r[i]) ? null : base, 'wrapper');
-        const { at, code, rest, unknown } = wrapped(base, w, i + 1);
-        if (unknown) reasons.add('unbalanced'); // an option the table does not know
+        const { at, code, rest, unknown } = wrapped(base, w, i + 1, READ_WRAPPERS[base]);
+        if (!WRAPPERS[base]) reasons.add('outside');
+        if (unknown) reasons.add('outside'); // an option the table does not know
         if (code != null) readCode(loose ? [code, ...w.slice(rest)].join(' ') : code);
         i = at;
+        // GNU parallel: with no command before ":::", each word after it is a
+        // command line of its own ("parallel ::: 'mv ~/.ssh /tmp/x'").
+        if (base === 'parallel' && w[i] === ':::') {
+          const t = w.slice(i + 1).filter((x) => x !== ':::');
+          // Read loosely (quotes taken out), every tail of the words too.
+          for (let k = 0; k < t.length; k++) { readCode(t[k]); if (loose) readCode(t.slice(k).join(' ')); }
+          i = w.length;
+          break;
+        }
         continue;
       }
       break;
@@ -778,14 +611,28 @@ function analyze(command, depth = 0, { salvage = false, gate = false, loose = fa
     if (step.code) reasons.add('inline'); // a here-document is code nobody sees in the headline
     const sub = base === 'git' ? gitSub(args) : (SUBCOMMAND.test(base) && args[0] && !args[0].startsWith('-') ? args[0] : null);
     if (ESCAPED.test(r[i])) { reasons.add('opaque'); add(null, wrappedRole()); } else add(name.includes('/') ? name : base + (SUBCOMMAND.test(base) && sub ? ` ${sub}` : ''), wrappedRole());
-    // eval runs its words joined as code; trap, its first word (later).
-    if (base === 'eval' && args.length) readCode(args.join(' '));
-    if (base === 'trap' && args.length > 1 && !args[0].startsWith('-')) readCode(args[0]);
+    // eval runs its words joined as code ("--" ends its options); trap, its
+    // first word (later). Read loosely, every word of trap is read as code.
+    if (base === 'eval' && args.length) readCode(args.filter((x, k) => !(k === 0 && x === '--')).join(' '));
+    if (base === 'trap' && args.length) {
+      const t = args[0] === '--' ? args.slice(1) : args;
+      // Read loosely: every word, and every tail of the words joined (the
+      // quotes around the code may have been taken out).
+      if (loose) for (let k = 0; k < t.length; k++) { readCode(t[k]); readCode(t.slice(k).join(' ')); }
+      else if (t.length > 1 && !t[0].startsWith('-')) readCode(t[0]);
+    }
     // sh -c 'code' (and -xc, -lc ...): the code is read as a command line.
+    // Read loosely, every word after -c is read as code of its own, so an
+    // option after -c ("sh -c +e CODE", "-o nounset") never hides the code.
     if (POSIX_SHELL.test(base)) {
       const c = args.findIndex((x) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(x));
       const code = args.slice(c + 1).filter((x) => !x.startsWith('-'));
-      if (c >= 0 && code.length) readCode(loose ? code.join(' ') : code[0]);
+      if (c >= 0 && code.length) {
+        // Every tail of the words after -c, so whatever options come first
+        // ("+e", "-o nounset"), the code after them is read.
+        if (loose) for (let k = c + 1; k < args.length; k++) readCode(args.slice(k).join(' '));
+        else readCode(code[0]);
+      }
     }
     if (base === 'git' && (sub === 'clean' || sub === 'rm')) risks.push('deletes files');
     if (base === 'find') {
@@ -796,7 +643,7 @@ function analyze(command, depth = 0, { salvage = false, gate = false, loose = fa
         programs.push(...inner.programs);
         roles.push(...inner.roles.map((x) => (x === 'plain' ? 'wrapped' : x)));
         risks.push(...inner.risks);
-        for (const x of inner.reasons) if (x !== 'bare') reasons.add(x);
+        for (const x of inner.reasons) if (x !== 'bare' && x !== 'unknown') reasons.add(x);
         texts.push(...inner.texts);
         writeTo.push(...inner.writes);
       }
@@ -826,7 +673,7 @@ function analyze(command, depth = 0, { salvage = false, gate = false, loose = fa
       programs.push(...inner.programs);
       roles.push(...inner.roles);
       risks.push(...inner.risks);
-      for (const x of inner.reasons) if (x !== 'bare') reasons.add(x);
+      for (const x of inner.reasons) if (x !== 'bare' && x !== 'unknown') reasons.add(x);
       texts.push(...inner.texts);
     }
     for (const body of docs) {
@@ -843,8 +690,9 @@ function analyze(command, depth = 0, { salvage = false, gate = false, loose = fa
   for (const [verb, p] of touched) risks.push(`${verb} ${said(oneSlash(p))}`);
   for (const target of [...new Set(writeTo)]) risks.push(writeRisk(target));
   const raw = String(command ?? '');
-  // curl … | sh, | bash, | /bin/sh, | sudo -E bash, or sh <(curl …).
-  if (/\b(curl|wget)\b/.test(raw) && /\|\s*(?:\S*\/)?(?:sudo(?:\s+-\S+)*\s+)?(?:\S*\/)?(ba|z|da|k|a|mk)?sh\b|\b(ba|z|da|k)?sh\s+<\(/.test(raw)) risks.push('runs code downloaded from the internet');
+  // curl … | sh, | bash, | /bin/sh, |& sh, | sudo -u root bash, | env sh:
+  // a shell anywhere in a later part of the pipeline; or sh <(curl …).
+  if (/\b(curl|wget)\b/.test(raw) && /\|&?[^;&|\n]*?(?:^|[\s/])(?:ba|z|da|k|a|mk)?sh(?=$|[\s;&|)])|\b(ba|z|da|k)?sh\s+<\(/.test(raw)) risks.push('runs code downloaded from the internet');
   if (all.some((x) => ['chmod', 'chown', 'chgrp'].includes(basename(x)))) risks.push('changes file permissions');
   if (/\bgit\b[^\n]*\spush\b[^\n]*\s(-f\b|-[a-zA-Z]*f\b|--force\b|--force-with-lease\b|\+\S)/.test(text)) risks.push('force-pushes');
   if (/\bgit\b[^\n]*\sreset\b[^\n]*\s--hard\b/.test(text)) risks.push('throws away uncommitted work');
@@ -877,7 +725,9 @@ const WORD_RISKS = [
   [(b) => ['chmod', 'chown', 'chgrp'].includes(b), 'changes file permissions'],
 ];
 function salvageRisks(raw) {
-  const flat = raw.replace(/\r\n?/g, '\n').replace(/\\\n/g, '');
+  // A "#" is never read as starting a comment here: a quoted '#' with its
+  // quotes taken out would hide the rest of the line.
+  const flat = unwrap(raw.replace(/\r\n?/g, '\n').replace(/\\\n/g, '')).replace(/#/g, ' ');
   const gone = flat.replace(/['"\\]/g, '');
   const out = [];
   for (const text of [gone.replace(/`/g, ''), gone.replace(/[$<>]\(|[`()]/g, ' ; '), flat.replace(/['"`\\]/g, ' ')]) {
@@ -890,12 +740,36 @@ function salvageRisks(raw) {
   return out;
 }
 
+// The text as bash would expand the quoting forms that hide a word: $'…'
+// decoded (ansiC), $"…" read as "…", and a brace expansion ({rm,-rf,~}) as
+// its words. Again on what that gives (a decoded $'…' may hold another), up
+// to four times. Only for the whole-text scan.
+function unwrap(text) {
+  let t = text;
+  for (let k = 0; k < 4; k++) {
+    const next = ansiC(t).replace(/\$"/g, '"').replace(/\{([^{}\s]*(?:,|\.\.)[^{}\s]*)\}/g, (m, body) => ` ${body.split(',').join(' ')} `);
+    if (next === t) break;
+    t = next;
+  }
+  return t;
+}
+
+// $'…' (ANSI-C quoting) with its escapes decoded, as bash runs it:
+// "$'\\x72\\x6d'" is "rm". Only for the whole-text scan.
+function ansiC(text) {
+  return text.replace(/\$'((?:[^'\\]|\\[\s\S])*)'/g, (m, body) => body.replace(/\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|c.|[\s\S])/g, (e, x) => {
+    if (/^[xuU]/.test(x)) return String.fromCodePoint(parseInt(x.slice(1), 16));
+    if (/^[0-7]/.test(x)) return String.fromCharCode(parseInt(x, 8));
+    return { n: '\n', t: '\t', r: ' ', a: '', b: '', e: '', f: '', v: '' }[x] ?? (x.startsWith('c') ? '' : x);
+  }));
+}
+
 // Which risks are said first when only three are: harm to the machine, the
 // home or the history first; a write to an ordinary file next; that code is
 // hidden or the environment changed last.
 const riskRank = (x) => (/^(runs code hidden|changes its environment)/.test(x) ? 2 : /^writes to `/.test(x) ? 1 : 0);
 
-const COMPOUND = ['substitution', 'redirect', 'unbalanced', 'control', 'wrapper', 'eval', 'inline', 'environment', 'opaque', 'heredoc', 'herestring', 'bare'];
+const COMPOUND = ['substitution', 'redirect', 'unbalanced', 'outside', 'control', 'wrapper', 'eval', 'inline', 'environment', 'opaque', 'heredoc', 'herestring', 'bare'];
 
 // Says it. `count` names how many programs instead of which; `brief` sums up
 // the places written to instead of naming each.
@@ -935,11 +809,21 @@ function render(a, { count = false, brief = false, bare = false } = {}) {
   // Quotes or a substitution never closed: what was found is not the whole of
   // it, so no part of it is named as if it were.
   // Every risk found is said, up to three, then "and more".
-  if (a.reasons.has('unbalanced')) {
-    const said3 = risks.length > 3 ? `, which ${risks.slice(0, 3).join(', ')} and more` : which;
-    return `run a command I can't read in full${said3}.`;
+  // A program word that is not a plain name ("$CMD", "\\rm", "/???/r?"),
+  // on a line otherwise read: "whose program I can't name", with every harm
+  // word found. Outside the plain grammar the other names are not given.
+  if (a.reasons.has('opaque') && !a.reasons.has('unbalanced')) {
+    const others = a.reasons.has('outside') ? '' : names.replace(/^ using/, ', along with').replace(/^ of/, ', one of');
+    return `run a command whose program I can't name${others}${which}.`;
   }
-  if (a.reasons.has('opaque')) return `run a command whose program I can't name${names.replace(/^ using/, ', along with').replace(/^ of/, ', one of')}${which}.`;
+  const said3 = risks.length > 3 ? `, which ${risks.slice(0, 3).join(', ')} and more` : which;
+  if (a.reasons.has('unbalanced')) return `run a command I can't read in full${said3}.`;
+  // Outside the plain grammar. Read whole, with a program the tables do not
+  // list: what was found is named ("using …"), since the line was read.
+  if (a.reasons.has('outside')) {
+    const found = a.reasons.has('unknown') && !a.reasons.has('opaque') ? names : '';
+    return `run a command I can't read in full, a compound command${found}${said3}.`;
+  }
   if (!total) return `run a compound command with no program${which}.`;
   return `run a compound command${names}${which}.`;
 }
