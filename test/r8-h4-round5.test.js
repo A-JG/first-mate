@@ -54,11 +54,12 @@ test('H4 r5 finding 4: ${…} with quotes in it, and ${a:-)} inside "$(…)", ma
   assert.equal(describeRequest('Bash', { command: 'echo "${x:-"\'"}"; mkfs /dev/sda' }).more, true);
   const b = read('echo "$(x=${a:-)}; sudo mkfs /dev/sda; mv ~/.ssh /tmp/x)"');
   assert.match(b, UNREAD);
-  for (const re of [/runs as root/, /hidden/]) assert.match(b, re);
+  for (const re of [/runs as root/, /formats a disk/]) assert.match(b, re);
   assert.match(read('echo $(x=${a:-)}; mkfs /dev/sda)'), /formats a disk/);
   // Plain expansions are read as before.
   assert.equal(read('echo "${HOME}/x"; ls'), 'run `echo`, then `ls`.');
-  assert.doesNotMatch(read('cp "${XDG:-$HOME/.config}" /tmp/x'), UNREAD);
+  // ${…} with more than a name in it is outside the plain grammar (fix round 9).
+  assert.match(read('cp "${XDG:-$HOME/.config}" /tmp/x'), UNREAD);
 });
 
 test('H4 r5 finding 4: for / select with no ";" before do still read the body', () => {
@@ -209,12 +210,13 @@ test('H4 r5 finding 6: the radio never says such text: a fixed line for a report
 
 test('H4 r5 finding 7: a substitution inside double quotes inside "$(…)" is not followed', () => {
   // brief.js substEnd: ` or $( inside "…" inside $( … ) makes it odd.
-  assert.match(read('echo "$(echo "$(ls)" )"; mkfs /dev/sda'), /^run a command I can't read in full, which runs code hidden inside it and formats a disk\.$/);
+  assert.match(read('echo "$(echo "$(ls)" )"; mkfs /dev/sda'), /^run a command I can't read in full, which formats a disk and runs code hidden inside it\.$/);
 });
 
-test('H4 r5 finding 7: a here-string inside "$(…)" is read, not taken for a here-document', () => {
-  // brief.js substEnd: "<<<" is skipped, "<<" makes it odd.
-  assert.equal(read('echo "$(cat <<< hi)"'), 'run a compound command using `echo` and `cat`, which runs code hidden inside it.');
+test('H4 r5 finding 7: a here-string inside "$(…)" is never taken for a here-document', () => {
+  // Outside the plain grammar since fix round 9 (a here-string, and a
+  // substitution inside double quotes): can't read in full.
+  assert.equal(read('echo "$(cat <<< hi)"; rm -rf ~'), "run a command I can't read in full, which deletes files and runs code hidden inside it.");
 });
 
 test('H4 r5 finding 7: a here-string nested three substitutions deep is not read as if whole', () => {
