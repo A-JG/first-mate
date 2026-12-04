@@ -259,18 +259,24 @@ const LOOKALIKE = {
   А: 'A', В: 'B', Е: 'E', К: 'K', М: 'M', Н: 'H', О: 'O', Р: 'P', С: 'C', Т: 'T', У: 'Y', Х: 'X', І: 'I', Ј: 'J', Ѕ: 'S',
   Α: 'A', Β: 'B', Ε: 'E', Ζ: 'Z', Η: 'H', Ι: 'I', Κ: 'K', Μ: 'M', Ν: 'N', Ο: 'O', Ρ: 'P', Τ: 'T', Υ: 'Y', Χ: 'X',
 };
+// Characters that show and sound as nothing: zero-width spaces and joiners,
+// soft hyphens, byte-order marks, direction marks and isolates, variation
+// selectors, fillers, tag characters.
+export const INVISIBLE = /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0]|\udb40[\udc00-\udc7f]/g;
 // Text folded to plain Latin letters for matching: full-width and accented
 // letters to their base, look-alike letters to Latin, invisible characters
-// dropped, "&" to "and". `from[k]` / `to[k]` give the span of the original
-// text that folded character k came from.
+// dropped (or, with `invisible: ' '`, read as a space: a speech engine or
+// the recogniser may take one as a word break), "&" to "and". `from[k]` /
+// `to[k]` give the span of the original text that folded character k came
+// from.
 // With `ticks: false`, backticks are dropped as well: they are not spoken.
-export function fold(s, { ticks = true } = {}) {
+export function fold(s, { ticks = true, invisible = '' } = {}) {
   let text = '';
   const from = [];
   const to = [];
   for (let i = 0; i < s.length; i++) {
     const ch = /[\uD800-\uDBFF]/.test(s[i]) && i + 1 < s.length ? s.slice(i, i + 2) : s[i];
-    let f = ch.normalize('NFKD').replace(/[\u0300-\u036f\u200b-\u200f\u2060-\u2064\ufeff\u00ad]/g, '');
+    let f = ch.normalize('NFKD').replace(INVISIBLE, invisible).replace(/[\u0300-\u036f]/g, '');
     f = [...f].map((c) => LOOKALIKE[c] ?? c).join('');
     if (f === '&') f = ' and ';
     if (f === '`' && !ticks) f = '';
@@ -319,32 +325,45 @@ function scrubOnce(text, pack, { keepTicks = false } = {}) {
   const s = String(text ?? '');
   const phrases = new Set(radioPhrases(pack));
   if (!phrases.size || !s) return s;
-  const { text: f, from: fromAt, to: toAt } = fold(s, { ticks: false });
   const width = (x) => x.split(' ').length;
   const longest = Math.max(...[...phrases, ...Object.keys(pack.mishearings ?? {})].map(width)) + 1;
   const alike = pack.soundalikes ?? {};
   const sound = (n) => n.split(' ').map((w) => alike[w] ?? w).join(' ');
   const hit = (n) => n && (phrases.has(n) || units(n).some((u) => phrases.has(u)));
-  const cut = [];
-  // A word has a letter or digit in it: a lone apostrophe is not a word, so
-  // it cannot spread a phrase ("aye ' ' ' aye") past the window.
-  const words = [...f.matchAll(/[A-Za-z0-9'’]*[A-Za-z0-9][A-Za-z0-9'’]*/g)].map((m) => ({ at: m.index, end: m.index + m[0].length }));
-  for (let i = 0; i < words.length; i++) {
-    for (let j = Math.min(words.length, i + longest) - 1; j >= i; j--) {
-      const n = normalize(f.slice(words[i].at, words[j].end), pack);
-      // A window that normalises to the phrase, or to the phrase repeated
-      // ("aye aye aye aye"), as written or with its sound-alikes swapped in.
-      if (hit(n) || hit(normalize(sound(n), pack))) {
-        const start = fromAt[words[i].at];
-        const end = toAt[words[j].end - 1];
-        if (cut.length && start < cut.at(-1)[1]) break;
-        cut.push([start, end]);
-        i = j;
-        break;
+  const found = [];
+  // Matched twice: with invisible characters dropped ("a\u200bvast" is
+  // "avast") and with them read as spaces ("fire\u200bthe\u200bcannons" is
+  // "fire the cannons"). Either can be how it is heard.
+  for (const invisible of ['', ' ']) {
+    const { text: f, from: fromAt, to: toAt } = fold(s, { ticks: false, invisible });
+    const cut = [];
+    // A word has a letter or digit in it: a lone apostrophe is not a word, so
+    // it cannot spread a phrase ("aye ' ' ' aye") past the window.
+    const words = [...f.matchAll(/[A-Za-z0-9'’]*[A-Za-z0-9][A-Za-z0-9'’]*/g)].map((m) => ({ at: m.index, end: m.index + m[0].length }));
+    for (let i = 0; i < words.length; i++) {
+      for (let j = Math.min(words.length, i + longest) - 1; j >= i; j--) {
+        const n = normalize(f.slice(words[i].at, words[j].end), pack);
+        // A window that normalises to the phrase, or to the phrase repeated
+        // ("aye aye aye aye"), as written or with its sound-alikes swapped in.
+        if (hit(n) || hit(normalize(sound(n), pack))) {
+          const start = fromAt[words[i].at];
+          const end = toAt[words[j].end - 1];
+          if (cut.length && start < cut.at(-1)[1]) break;
+          cut.push([start, end]);
+          i = j;
+          break;
+        }
       }
     }
+    found.push(...cut);
   }
-  if (!cut.length) return s;
+  if (!found.length) return s;
+  // The two readings' cuts, merged where they overlap.
+  const cut = [];
+  for (const [a, b] of found.sort((x, y) => x[0] - y[0] || x[1] - y[1])) {
+    if (cut.length && a <= cut.at(-1)[1]) cut.at(-1)[1] = Math.max(cut.at(-1)[1], b);
+    else cut.push([a, b]);
+  }
   // What replaces a cut: with `keepTicks`, each run of it inside backticks is
   // said as "radio word" and the backticks stay; everything else goes.
   const replace = (a, b) => {
