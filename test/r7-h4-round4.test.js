@@ -314,5 +314,6 @@ test('H4 r4 finding 8: the README no longer lists "I, I" as a yes, nor a known f
   const security = readFileSync(new URL('../SECURITY.md', import.meta.url), 'utf8');
   assert.match(security, /coproc NAME/);
   assert.match(security, /repeats until nothing more comes out/);
-  assert.match(security, /substitutions nested more than three deep/);
+  // Since fix round 9 the plain grammar admits no substitution inside another.
+  assert.match(security, /so never one inside another/);
 });
