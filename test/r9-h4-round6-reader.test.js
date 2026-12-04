@@ -153,13 +153,15 @@ test('H4 r6: each rule of the plain grammar (SECURITY.md) is enforced', () => {
     ['cat ../x', /"\." or "\.\."/],
     ['cat /etc/./passwd', /"\." or "\.\."/],
     ['cat ~root/x', /~user/],
+    // Fix round 12: no command substitution anywhere (it was plain from round 9 to 11).
+    ['TZ=$(date) && echo `whoami`', /a command substitution/],
   ];
   for (const [command, why] of outside) {
     assert.match(outsidePlain(command) ?? 'null', why, command);
     assert.match(read(`${command}; rm -rf ~`), /can't read in full.*deletes files/, command);
   }
   const plain = [
-    'ls -la', 'git status && npm test', "echo 'it''s'", "printf 'a\\n'", 'LANG=C ls', 'TZ=$(date) && echo `whoami`',
+    'ls -la', 'git status && npm test', "echo 'it''s'", "printf 'a\\n'", 'LANG=C ls',
     'cat < notes.md | grep x', 'cat <<EOF\nhello\nEOF', "cat <<'EOF'\nplain text\nEOF", 'cd . && ls', 'git log main..HEAD',
     "find . -name x -exec rm {} ';'", "echo $'it\\'s'", 'sh -c "npm test"', 'sudo -u root -E npm i', 'ls 2>/dev/null >&2',
   ];
