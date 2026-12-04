@@ -65,6 +65,16 @@ export class Radio {
   // reports leaves it unheard, and a spoken yes after that is answered by the
   // headline again. With no speaker at all the headline is on the screen,
   // whole, the moment it is said; a typed yes is typed at that screen.
+  // The keyboard carve-out (`screen`, CPO ruling 2026-12-03): with a speaker
+  // connected, the screen still counts as the whole headline being the last
+  // thing shown, but only for a typed yes, on a headline asked for at the
+  // keyboard, when nothing was printed, spoken or played after it. Any later
+  // output to the operator (a tone, a pause or resume of playback; any other
+  // line disarms outright), any voice step (an utterance heard by voice, even
+  // its own echo; the operator starting to talk) and any playback report on
+  // the headline short of "done" take it away. A drop part way through cuts it
+  // as below (setSpeakers). A headline asked for by voice or said unasked is
+  // never read on the screen.
   #mode = 'idle';
   #current = null;
   get mode() { return this.#mode; }
@@ -88,7 +98,9 @@ export class Radio {
     this.sessions = sessions ?? (() => []); // () => recent Claude Code sessions the operator may pick up
     this.createProject = createProject ?? (() => {}); // ({ name, cwd }) => void, makes the folder
     this.pack = pack;
-    this.out = out; // (event) => void
+    // (event) => void. Everything shown or played to the operator passes here,
+    // so the keyboard carve-out can see anything that follows a headline.
+    this.out = (e) => { this.#shown(e); out(e); };
     this.config = config;
     this.mode = 'idle';
     this.draft = null;
@@ -160,7 +172,11 @@ export class Radio {
     this.lastSaid = rich;
     // `listened`: said to a speaker, not in answer to something typed at the
     // screen: the operator is following it by ear.
-    this.armed = meta.arm && meta.itemId ? { itemId: meta.itemId, lineId: id, heard: !this.speakers, listened: Boolean(this.speakers) && !this.typing } : null;
+    // `screen`: the keyboard carve-out (see the invariant above).
+    const listened = Boolean(this.speakers) && !this.typing;
+    this.armed = meta.arm && meta.itemId
+      ? { itemId: meta.itemId, lineId: id, heard: !this.speakers, listened, screen: !listened }
+      : null;
     // A report is read in the voice of the crew member who wrote it.
     const item = meta.itemId && this.store.queue.find((i) => i.id === meta.itemId);
     const speaker = meta.speaker ?? (item ? this.store.thread(item.threadId)?.callsign : null) ?? null;
@@ -170,6 +186,17 @@ export class Radio {
     this.out({ type: 'say', id, text, rich, dense: isDense(rich), speaker });
   }
   tone(name) { this.out({ type: 'tone', name }); }
+
+  // Output after the armed headline. A line said re-arms or disarms in say(),
+  // an utterance shown ("heard") disarms in #hear() unless it is the exact yes
+  // itself, and a screen refresh ("state") shows nothing new in the
+  // conversation; anything else (a tone, a pause or resume of playback, a
+  // stop) was shown or played after the headline, so the screen no longer
+  // counts as it being the last thing shown.
+  #shown(e) {
+    if (!this.armed || e.type === 'state' || e.type === 'heard' || (e.type === 'say' && e.id === this.armed.lineId)) return;
+    this.armed.screen = false;
+  }
   emitState() { this.out({ type: 'state', state: this.snapshot() }); }
 
   snapshot() {
@@ -217,6 +244,11 @@ export class Radio {
       // A headline cut short was not heard whole; one played to its end was.
       if (state === 'stopped') this.#cutShort(id);
       if (state === 'done' && this.armed && id >= this.armed.lineId) this.armed.heard = true;
+    }
+    // The headline being played, reported short of its end: the operator is
+    // hearing it, not reading it, so the keyboard carve-out no longer applies.
+    if (state !== 'done' && this.armed && id >= this.armed.lineId) this.armed.screen = false;
+    if (state === 'done' || state === 'stopped') {
       // The paused line finished after all (a speaker that cannot pause).
       if (this.paused?.line && id >= this.paused.line.id) this.paused = null;
       this.#releaseNotice();
@@ -299,6 +331,8 @@ export class Radio {
   // The recogniser hears the operator start or stop talking.
   setUserTalking(on) {
     this.userTalking = on;
+    // A voice step: the keyboard carve-out no longer applies.
+    if (on && this.armed) this.armed.screen = false;
     this.#armCrosstalk();
     if (!on) this.#releaseNotice();
   }
@@ -407,6 +441,8 @@ export class Radio {
     return withSpan('firstmate.radio.hear', attrs, async (span) => {
       this.heard = null;
       this.typing = !opts.voice;
+      // A voice step: the keyboard carve-out no longer applies.
+      if (opts.voice && this.armed) this.armed.screen = false;
       try { await this.#hear(text, opts); } finally { this.typing = false; }
       span.setAttributes({
         'firstmate.routing.intent': this.heard?.intent ?? 'none',
@@ -999,7 +1035,9 @@ export class Radio {
   // taken: the headline is said again, whole, and waits for a fresh yes.
   #approve(item, { voice = false } = {}) {
     const a = this.armed;
-    const whole = Boolean(a) && (a.heard || !voice) && a.itemId === item.id && this.lines.at(-1)?.id === a.lineId
+    // Heard to its end, or (typed only) read on the screen under the keyboard
+    // carve-out.
+    const whole = Boolean(a) && (a.heard || (!voice && a.screen)) && a.itemId === item.id && this.lines.at(-1)?.id === a.lineId
       && this.mode === 'briefing' && this.current?.id === item.id && !this.interrupted;
     if (!whole) {
       this.heard = { ...this.heard, reask: true };

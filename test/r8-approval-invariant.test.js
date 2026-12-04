@@ -279,17 +279,21 @@ async function session(seed) {
   // `heard`: a spoken yes needs the headline heard to its end: a speaker
   // reported it "done", or no speaker was connected when it was said (it is
   // on the screen). A drop, reconnect or cut before then leaves it unheard.
-  let armed = null; // { itemId, lineId, since: [], heard }
+  // `keyboard`: said in answer to something typed. `after`: what was shown,
+  // played or heard by voice after it (the keyboard carve-out, ruling 2).
+  let armed = null; // { itemId, lineId, since: [], heard, keyboard, after: [] }
   let step = null;
   let stepVoice = false;
+  let typedStep = false; // the step under way is a typed utterance
   n.events.length = 0;
   const watch = (e) => {
     if (e.type === 'say') {
       const item = e.text && n.store.queue.find((i) => i.kind === 'approval' && expectedHeadline(i) === e.text);
-      armed = item ? { itemId: item.id, lineId: e.id, since: [], heard: n.radio.speakers === 0 } : null;
+      armed = item ? { itemId: item.id, lineId: e.id, since: [], heard: n.radio.speakers === 0, keyboard: typedStep, after: [] } : null;
       return;
     }
     if (!armed) return;
+    if (e.type !== 'state' && e.type !== 'heard') armed.after.push(e.type);
     if (e.type === 'stop') armed.since.push('stop');
     if (e.type === 'heard') armed.since.push(`heard:${e.text}`);
   };
@@ -309,6 +313,13 @@ async function session(seed) {
       assert.deepEqual(armed.since, [`heard:${step}`], `something happened between the headline and the yes: ${ctx}`);
       assert.ok(exactYes(step, pack), `approved on a word that is not a yes: ${ctx}`);
       if (stepVoice) assert.ok(armed.heard, `a spoken yes approved a headline never heard to its end: ${ctx}`);
+      // A typed yes on a headline not heard to its end is the keyboard
+      // carve-out: asked for at the keyboard, nothing shown, played or
+      // spoken after it.
+      if (!stepVoice && !armed.heard) {
+        assert.ok(armed.keyboard, `a typed yes took a headline the operator was following by ear: ${ctx}`);
+        assert.deepEqual(armed.after, [], `a typed yes took a headline with something after it: ${ctx}`);
+      }
       assert.equal(armed.mode, 'briefing', ctx);
       granted += 1;
     } catch (e) { broken.push(e); }
@@ -322,6 +333,7 @@ async function session(seed) {
       if (armed) armed.mode = before.mode;
       step = null;
       stepVoice = false;
+      typedStep = false;
       // A spoken yes, the way a phone sends one: "over" if the dispatcher
       // was talking, else plain.
       const yesNow = async (why) => {
@@ -329,6 +341,7 @@ async function session(seed) {
         log.push(`${why} voice "Aye aye."`);
         step = 'Aye aye.';
         stepVoice = true;
+        if (armed) armed.after.push('voice');
         await n.hear('Aye aye.', { voice: true, overlapped: over });
       };
       if (x < 0.12) {
@@ -353,6 +366,7 @@ async function session(seed) {
           log.push(`play ${l.id} ${state} ${at}`);
           n.radio.playback({ id: l.id, state, at });
           if (state === 'stopped' && armed && l.id >= armed.lineId) armed.since.push('stopped');
+          if (state !== 'done' && armed && l.id >= armed.lineId) armed.after.push(`played:${state}`);
           if (state === 'done' && armed && l.id >= armed.lineId) armed.heard = true;
         }
       } else if (x < 0.39) {
@@ -377,6 +391,7 @@ async function session(seed) {
         if (l && n.radio.speakers) {
           const at = Math.floor(r() * l.text.length);
           log.push(`play ${l.id} range ${at}`);
+          if (armed && l.id >= armed.lineId) armed.after.push('played:range');
           n.radio.playback({ id: l.id, state: 'range', at });
         }
         log.push('drop');
@@ -392,6 +407,7 @@ async function session(seed) {
       } else if (x < 0.54) {
         const on = r() < 0.5;
         log.push(`talking ${on}`);
+        if (on && armed) armed.after.push('talking');
         n.radio.setUserTalking(on);
       } else if (x < 0.55) {
         log.push('reset');
@@ -406,9 +422,12 @@ async function session(seed) {
         log.push(`${mode} "${w}"`);
         step = w;
         stepVoice = mode !== 'typed';
+        typedStep = mode === 'typed';
+        if (stepVoice && armed) armed.after.push('voice');
         const waiting = up && !n.radio.draft ? n.radio.current : null;
         const approvedBefore = n.approvals.length;
         await n.hear(w, opts);
+        typedStep = false;
         // A near yes acted on over a waiting approval: asked again with the
         // whole headline; no draft opened, nothing approved.
         const acted = !n.radio.heard?.ignored && !n.radio.heard?.echo;
