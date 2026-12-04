@@ -355,7 +355,8 @@ export class Radio {
   #echoOfHeadline(text) {
     const line = this.armed && this.lines.find((l) => l.id === this.armed.lineId);
     const heard = normalize(text, this.pack);
-    return Boolean(line) && heard.split(' ').length >= 5 && normalize(line.text, this.pack).includes(heard);
+    // Whole words only: "eave to run rm whic" is not an echo of it.
+    return Boolean(line) && heard.split(' ').length >= 5 && ` ${normalize(line.text, this.pack)} `.includes(` ${heard} `);
   }
 
   // ---- input ----
@@ -994,7 +995,9 @@ export class Radio {
     const said = scrub(rich, this.pack, { keepTicks: approval, fallback: null });
     if (said !== null) return said;
     if (!approval) return this.#t('unsayable');
-    const bare = scrub(rich.split(' The agent says: ')[0], this.pack, { keepTicks: true, fallback: null });
+    // The claim is the last part: a path in the command may hold the words.
+    const at = rich.lastIndexOf(' The agent says: ');
+    const bare = scrub(at < 0 ? rich : rich.slice(0, at), this.pack, { keepTicks: true, fallback: null });
     return bare ?? this.#t('unsayableApproval');
   }
 

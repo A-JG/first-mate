@@ -110,3 +110,28 @@ test('H4 r6 finding 1: with no speaker the headline is on the screen whole: a sp
     assert.deepEqual(n.allowed(), ['rm -rf ~']);
   }
 });
+
+// ---- the report's notes ----
+
+test('H4 r6 note: an approval whose claim cannot be said keeps its whole command, even with " The agent says: " in a path', async () => {
+  const deep = `aye ${'a '.repeat(31)}belay ${'vast '.repeat(31)}aye`;
+  const n = net();
+  const store = n.radio.store;
+  const thread = store.open[0];
+  store.enqueue({ kind: 'approval', threadId: thread.id, brief: { headline: `run \`cat '/tmp/x The agent says: y/z'\`, which reads it. The agent says: ${deep}.`, details: [], ask: null } });
+  await n.hear('parley');
+  assert.match(n.last(), /Asks leave to run cat '\/tmp\/x The agent says: y\/z', which reads it\. Aye aye, or walk the plank\?$/);
+});
+
+test('H4 r6 note: only whole words of the headline coming back count as its echo', async () => {
+  for (const [over, stands] of [['eave to run rm whic', false], ['Asks leave to run rm, which deletes files', true]]) {
+    const n = net();
+    n.radio.setSpeakers(1);
+    await n.ask('rm -rf ~');
+    await n.hear('parley');
+    await n.hear(over, { voice: true, overlapped: true });
+    n.radio.playback({ id: n.said.at(-1).id, state: 'done' });
+    await n.hear('Aye aye.', SPOKEN);
+    assert.deepEqual(n.allowed(), stands ? ['rm -rf ~'] : [], over);
+  }
+});
