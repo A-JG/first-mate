@@ -159,12 +159,14 @@ test('H4 r4 finding 3: case, a comment, a here-document or a double quote inside
     assert.match(r.summary, re, command);
     assert.equal(r.more, true, command);
   }
-  // A double quote inside single quotes inside "$(…)" is read right: every step is named.
+  // A substitution inside double quotes is outside the plain grammar (fix
+  // round 9): can't read in full, with the first three risks found anywhere.
   const quoted = unread('echo "$(echo \'a"b\')"; sudo mkfs /dev/sda; tee ~/.ssh/authorized_keys; echo "$(echo \'c"d\')"').summary;
-  for (const re of [/`mkfs`/, /`tee`/, /runs as root/, /formats a disk/, /SSH folder/]) assert.match(quoted, re);
+  assert.match(quoted, UNREAD);
+  for (const re of [/runs as root/, /formats a disk/, /SSH folder/]) assert.match(quoted, re);
   // Plain substitutions are read as before.
   assert.match(unread('echo $(rm -rf ~/Projects)').summary, /^run a compound command using `echo` and `rm`, which .*deletes files/);
-  assert.match(unread("echo \"$(date +'%Y')\"; ls").summary, /^run a compound command/);
+  assert.match(unread("echo \"$(date +'%Y')\"; ls").summary, UNREAD);
 });
 
 test('H4 r4 finding 3: a named coprocess is read like a function: its body runs', () => {
@@ -186,8 +188,9 @@ test('H4 r4 finding 3: substitutions nested deeper than the reader follows make 
   assert.match(r.summary, UNREAD);
   assert.match(r.summary, /runs as root/);
   assert.match(r.summary, /SSH folder/);
-  // Three deep is still read.
-  assert.match(unread('echo $(echo $(echo $(rm -rf ~)))').summary, /^run a compound command .*deletes files/);
+  // Since fix round 9 any substitution inside another is outside the plain
+  // grammar: can't read in full, with the risk.
+  assert.match(unread('echo $(echo $(echo $(rm -rf ~)))').summary, /^run a command I can't read in full, which deletes files/);
 });
 
 // ---- Finding 4: scrub runs until nothing more comes out ----
