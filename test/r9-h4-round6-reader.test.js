@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { describeRequest, outsidePlain } from '../src/brief.js';
 
 const read = (command) => describeRequest('Bash', { command }).summary;
-const UNREAD = /^run a command I can't read in full, which /;
+const UNREAD = /^run a command I can't read in full(, a compound command)?, which /;
 // The risk words said in an unreadable read-back (three at most).
 const saidRisks = (s) => s.replace(UNREAD, '').replace(/( and more)?\.$/, '').split(/, | and (?=[a-z])/);
 
@@ -82,10 +82,14 @@ test('H4 r6 finding 4: runuser -uroot runs the program, not a shell', () => {
 });
 
 test('H4 r6 finding 4: find -exec sudo FOO=1 … names the program after the assignment', () => {
-  assert.equal(read('find . -maxdepth 0 -exec sudo FOO=1 mkfs /dev/sda \\;'), 'run a compound command using `find`, `sudo` and `mkfs`, which runs as root and formats a disk.');
-  assert.match(read('find . -maxdepth 0 -exec sudo FOO=1 mv ~/.ssh /tmp/x \\;'), /using `find`, `sudo` and `mv`, which runs as root and moves `~\/\.ssh`/);
-  // sudo FOO=1 outside find too.
-  assert.equal(read('sudo FOO=1 mkfs /dev/sda'), 'run a compound command using `sudo` and `mkfs`, which runs as root and formats a disk.');
+  // Fix round 11: "\\;" is outside the allowlist (a backslash), and FOO is a
+  // variable NAMES does not list; a listed one, with ";" quoted, is read.
+  assert.equal(read("find . -maxdepth 0 -exec sudo LANG=C mkfs /dev/sda ';'"), 'run a compound command using `find`, `sudo` and `mkfs`, which runs as root and formats a disk.');
+  assert.match(read("find . -maxdepth 0 -exec sudo LANG=C mv ~/.ssh /tmp/x ';'"), /using `find`, `sudo` and `mv`, which runs as root and moves `~\/\.ssh`/);
+  assert.equal(read("find . -maxdepth 0 -exec sudo FOO=1 mkfs /dev/sda ';'"), "run a command I can't read in full, a compound command using `find`, `sudo` and `mkfs`, which runs as root and formats a disk.");
+  assert.match(read('find . -maxdepth 0 -exec sudo FOO=1 mkfs /dev/sda \\;'), /^run a command I can't read in full.*runs as root and formats a disk/);
+  // sudo NAME=value outside find too.
+  assert.equal(read('sudo LANG=C mkfs /dev/sda'), 'run a compound command using `sudo` and `mkfs`, which runs as root and formats a disk.');
 });
 
 test('H4 r6 finding 4: "." / ".." segments and ~user are outside the plain grammar; the risk is still said', () => {
@@ -121,19 +125,31 @@ test('H4 r6: each rule of the plain grammar (SECURITY.md) is enforced', () => {
     ['echo "a\\"b"', /inside double quotes/],
     ['echo "`date`"', /inside double quotes/],
     ['echo "${x:-y}"', /inside double quotes/],
-    ['echo $"hi"', /locale/],
-    ['echo a \\\n b', /line continuation/],
-    ['echo ${x:-y}', /more than a name/],
+    ['echo $"hi"', /`\$` outside quotes/],
+    ['echo a \\\n b', /`\\` outside quotes/],
+    ['echo ${x:-y}', /`\$` outside quotes/],
     ['echo $(echo $(date))', /substitution with/],
     ["echo $(echo 'a')", /substitution with/],
     ['echo `echo \\`date\\``', /substitution with/],
     ['echo $(date', /never closed/],
     ['grep x <<< hi', /here-string/],
-    ["cat <<EOF\ndon't\nEOF", /here-document with quotes/],
-    ['cat <<EOF\n$(date)\nEOF', /here-document with quotes/],
+    ["cat <<EOF\ndon't\nEOF", /here-document with a quote/],
+    ['cat <<EOF\n$(date)\nEOF', /here-document with a quote/],
     ['cat <<EOF\nhi', /never ended/],
-    ["ls # it's", /comment/],
-    ['case x in x) ls;; esac', /case/],
+    ["ls # it's", /`#` outside quotes/],
+    ['case x in x) ls;; esac', /`\)` with no `\(`/],
+    // Fix round 11: the allowlist.
+    ['echo "$HOME and ${HOME}"', /inside double quotes/],
+    ['echo $HOME', /`\$` outside quotes/],
+    ['cat <(ls) | grep x', /`<\(`/],
+    ['cat <<EOF\nhello $USER\nEOF', /here-document with/],
+    ['./run.sh', /a program the plain grammar does not list/],
+    ['find . -name x -exec rm {} \\;', /`\\` outside quotes/],
+    ["echo $'tab\\there'", /an escape other than/],
+    ['ls *.js', /`\*` outside quotes/],
+    ['((x++))', /arithmetic/],
+    ['PATH=/tmp/x; ls', /a variable the plain grammar does not list/],
+    ["test -v 'a[1]'", /runs a program of its own/],
     ['cat ../x', /"\." or "\.\."/],
     ['cat /etc/./passwd', /"\." or "\.\."/],
     ['cat ~root/x', /~user/],
@@ -143,13 +159,13 @@ test('H4 r6: each rule of the plain grammar (SECURITY.md) is enforced', () => {
     assert.match(read(`${command}; rm -rf ~`), /can't read in full.*deletes files/, command);
   }
   const plain = [
-    'ls -la', 'git status && npm test', "echo 'it''s'", "printf 'a\\n'", 'echo "$HOME and ${HOME}"', 'x=$(date) && echo `whoami`',
-    'cat <(ls) | grep x', 'cat <<EOF\nhello $USER\nEOF', "cat <<'EOF'\nplain text\nEOF", './run.sh', 'cd . && ls', 'git log main..HEAD',
-    'find . -name x -exec rm {} \\;', 'ls # a comment', "echo $'tab\\there'", 'sh -c "npm test"', 'sudo -u root -E npm i',
+    'ls -la', 'git status && npm test', "echo 'it''s'", "printf 'a\\n'", 'LANG=C ls', 'TZ=$(date) && echo `whoami`',
+    'cat < notes.md | grep x', 'cat <<EOF\nhello\nEOF', "cat <<'EOF'\nplain text\nEOF", 'cd . && ls', 'git log main..HEAD',
+    "find . -name x -exec rm {} ';'", "echo $'it\\'s'", 'sh -c "npm test"', 'sudo -u root -E npm i', 'ls 2>/dev/null >&2',
   ];
   for (const command of plain) assert.equal(outsidePlain(command), null, command);
   // A wrapper option the table does not know: can't read in full.
-  assert.match(read('sudo --frobnicate mkfs /dev/sda'), /^run a command I can't read in full, which runs as root and formats a disk/);
+  assert.match(read('sudo --frobnicate mkfs /dev/sda'), /^run a command I can't read in full, a compound command, which runs as root and formats a disk/);
   assert.match(read('timeout --zap 5 rm -rf ~'), UNREAD);
   // A shell's -c code is held to the plain grammar too.
   assert.match(read("sh -c 'cat <<EOF\ndon'\\''t\nEOF\nrm -rf ~'"), UNREAD);

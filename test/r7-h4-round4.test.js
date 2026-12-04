@@ -135,11 +135,12 @@ test('H4 r4 finding 2: paired quotes in comments make the line unreadable, with 
     assert.equal(r.more, true, command);
     for (const re of risks) assert.match(r.summary, re, command);
   }
-  // A comment with no quotes in it is read as before.
-  assert.equal(unread('git status # check it').summary, 'run `git status`.');
-  assert.match(unread('ls # list\nrm -rf ~').summary, /deletes files/);
-  // A # inside a word or in quotes is not a comment.
-  assert.doesNotMatch(unread("curl http://x.example/#a'b'").summary, UNREAD);
+  // Since fix round 11 the plain grammar is an allowlist with no comments
+  // in it: any "#" outside quotes puts the line outside, with its risks.
+  assert.equal(unread('git status # check it').summary, "run a command I can't read in full, a compound command.");
+  assert.match(unread('ls # list\nrm -rf ~').summary, /^run a command I can't read in full, a compound command, which deletes files\.$/);
+  assert.match(unread("curl http://x.example/#a'b'").summary, UNREAD);
+  // A # in quotes is not a comment.
   assert.doesNotMatch(unread("echo \"# don't\"; ls").summary, UNREAD);
 });
 
@@ -190,7 +191,7 @@ test('H4 r4 finding 3: substitutions nested deeper than the reader follows make 
   assert.match(r.summary, /SSH folder/);
   // Since fix round 9 any substitution inside another is outside the plain
   // grammar: can't read in full, with the risk.
-  assert.match(unread('echo $(echo $(echo $(rm -rf ~)))').summary, /^run a command I can't read in full, which deletes files/);
+  assert.match(unread('echo $(echo $(echo $(rm -rf ~)))').summary, /^run a command I can't read in full, a compound command, which deletes files/);
 });
 
 // ---- Finding 4: scrub runs until nothing more comes out ----
@@ -220,7 +221,9 @@ test('H4 r4 finding 4: removing one command word never joins the halves around i
 // ---- Finding 5: the headline stays inside HEADLINE_MAX ----
 
 test('H4 r4 finding 5: dropping the agent\'s claim leaves room for "more grog"', () => {
-  const command = '/usr/local/bin/very-long-program-name-alpha-one-1234567890; /usr/local/bin/very-long-program-name-beta-two-12345678901; /usr/local/bin/very-long-program-name-gamma-three-12345678';
+  // Programs the plain grammar lists (since fix round 11 an unlisted one puts
+  // the line outside it), at long paths.
+  const command = '/usr/local/very-long-program-dir-alpha-one-1234567890/ls; /usr/local/very-long-program-dir-beta-two-12345678901/cat; /usr/local/very-long-program-dir-gamma-three-1234/grep';
   const r = describeRequest('Bash', { command, description: 'Description that does not fit alongside the 200-char command.' });
   assert.equal(r.more, true);
   assert.ok(`${r.summary} Say more grog for all of it.`.length <= 220, r.summary);
@@ -295,11 +298,11 @@ test('H4 r4 finding 9: "I, I." with nothing on the air says how to hear what wai
 });
 
 test('H4 r4 finding 9: a claim left out turns on "more grog" even when the command wording fits', () => {
-  const command = `/opt/${'a'.repeat(80)}; /opt/${'b'.repeat(80)}`;
+  const command = `/opt/${'a'.repeat(80)}/ls; /opt/${'b'.repeat(80)}/cat`;
   const description = `${'Lists the files and then prints where it is and what time it is, '.repeat(3)}done.`;
   const r = describeRequest('Bash', { command, description });
   assert.ok(!r.summary.includes('The agent says'), r.summary);
-  assert.match(r.summary, /^run `\/opt\/a+…a+`, then `\/opt\/b+…b+`\.$/);
+  assert.match(r.summary, /^run `\/opt\/a+…a+\/ls`, then `\/opt\/b+…b+\/cat`\.$/);
   assert.equal(r.more, true, r.summary);
 });
 

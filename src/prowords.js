@@ -350,7 +350,11 @@ function scrubOnce(text, pack, { keepTicks = false } = {}) {
   const found = [];
   // Matched twice: with invisible characters dropped ("a\u200bvast" is
   // "avast") and with them read as spaces ("fire\u200bthe\u200bcannons" is
-  // "fire the cannons"). Either can be how it is heard.
+  // "fire the cannons"). Either can be how it is heard. With them dropped, a
+  // window is also matched with its spaces taken out, so invisible characters
+  // mixed in any way ("fi\u00adre\u200bthe\u200bcannons", each one a word
+  // break or not) still find the phrase.
+  const flat = new Set([...phrases].map((p) => p.replace(/ /g, '')));
   for (const invisible of ['', ' ']) {
     const { text: f, from: fromAt, to: toAt } = fold(s, { ticks: false, invisible });
     const cut = [];
@@ -362,7 +366,7 @@ function scrubOnce(text, pack, { keepTicks = false } = {}) {
         const n = normalize(f.slice(words[i].at, words[j].end), pack);
         // A window that normalises to the phrase, or to the phrase repeated
         // ("aye aye aye aye"), as written or with its sound-alikes swapped in.
-        if (hit(n) || hit(normalize(sound(n), pack))) {
+        if (hit(n) || hit(normalize(sound(n), pack)) || (invisible === '' && n.includes(' ') === false && flat.has(n))) {
           const start = fromAt[words[i].at];
           const end = toAt[words[j].end - 1];
           if (cut.length && start < cut.at(-1)[1]) break;
