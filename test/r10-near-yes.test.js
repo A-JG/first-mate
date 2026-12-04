@@ -68,6 +68,19 @@ for (const word of NEAR_YES) {
       // approves, and nothing the near yes said is sent anywhere.
       if (how === 'voice, headline played through') n.radio.playback({ id: n.said.at(-1).id, state: 'done' });
       await n.hear('Aye aye.', how === 'typed' ? undefined : SPOKEN);
+      if (how === 'voice, no speaker') {
+        // CPO call 3 (2026-12-03, 22:28): with no speaker a spoken yes is
+        // never taken; the headline is asked again with why. That headline
+        // was asked for by voice, so it is not read on the screen either: a
+        // typed yes gets it once more, asked at the keyboard, and the typed
+        // yes after that approves.
+        assert.deepEqual(n.allowed(), []);
+        assert.match(n.last(), /^No speaker is connected: type your aye aye\. Bones, harbor\. Asks leave to run `?rm.*Aye aye, or walk the plank\?$/);
+        await n.hear('Aye aye.');
+        assert.deepEqual(n.allowed(), []);
+        assert.match(n.last(), HEADLINE);
+        await n.hear('Aye aye.');
+      }
       assert.deepEqual(n.allowed(), ['rm -rf ~']);
     });
   }

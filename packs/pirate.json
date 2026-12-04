@@ -32,7 +32,7 @@
     "avaast": "avast"
   },
   "notYes": ["i i"],
-  "nearYes": ["aye", "affirmative"],
+  "nearYes": ["aye", "affirmative", "aye bye"],
   "mishearings": {
     "eye eye": "aye aye",
     "ay ay": "aye aye",

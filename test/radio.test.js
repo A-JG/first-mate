@@ -236,7 +236,8 @@ test('approval: read out, affirmative clears, negative with a note denies', asyn
   const second = n.agents.requestApproval({ threadId: thread.id, toolName: 'Bash', input: { command: 'npm publish' } });
   await n.settle();
   await n.hear('segue', 'what does it do, over and out');
-  assert.equal(n.last(), 'Cello is waiting on approval. Bravo or veto?');
+  // Anything else over a waiting approval is answered with its whole headline.
+  assert.equal(n.last(), 'Cello, harbor. Requests approval to run npm publish. Bravo or veto?');
   await n.hear('veto, do not publish anything, over and out');
   // R15: denied at once, with no words; the words are read back.
   assert.deepEqual(await second, { allow: false, message: undefined });

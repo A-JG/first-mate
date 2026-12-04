@@ -162,6 +162,7 @@ export async function runCase(c, { router = 'oracle', replay = null, recorder = 
     return realSort(args);
   };
 
+  let playsThrough = false;
   radio = new Radio({
     store, agents, pack, route, sort,
     config: { vary: false },
@@ -170,6 +171,10 @@ export async function runCase(c, { router = 'oracle', replay = null, recorder = 
     createProject: () => {},
     out: (e) => {
       if (e.type === 'say') said.push({ phase, text: e.text });
+      // The operator talks to the radio by voice, so a speaker is connected
+      // (CPO 2026-12-03: with none, a spoken yes is never taken). Unless the
+      // case is about speaking over the radio, it plays every line through.
+      if (e.type === 'say' && playsThrough) radio.playback({ id: e.id, state: 'done' });
       if (e.type === 'tone') tones.push({ phase, name: e.name });
     },
   });
@@ -191,7 +196,8 @@ export async function runCase(c, { router = 'oracle', replay = null, recorder = 
   }
 
 
-  if (ctx.speaking) radio.setSpeakers(1);
+  radio.setSpeakers(1);
+  playsThrough = !ctx.speaking;
   for (const u of ctx.setup ?? []) { await radio.hear(u); await settle(); }
   await settle();
 

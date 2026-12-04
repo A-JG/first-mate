@@ -104,7 +104,12 @@ test('ruling 2: a headline asked for by voice is not read on the screen: a typed
   await n.hear('Aye aye.');
   assert.deepEqual(n.allowed(), []);
   assert.match(n.last(), HEADLINE);
-  // Said again in answer to the typed yes: asked for at the keyboard now.
+  // Said again in answer to the typed yes: asked for at the keyboard now, but
+  // these speakers have reported playback, so it counts only after its own
+  // "done" (CPO call 4).
+  await n.hear('Aye aye.');
+  assert.deepEqual(n.allowed(), []);
+  n.radio.playback({ id: n.said.at(-1).id, state: 'done' });
   await n.hear('Aye aye.');
   assert.deepEqual(n.allowed(), ['rm -rf ~']);
 });
@@ -120,9 +125,11 @@ test('ruling 2: a headline said unasked (auto-advance or a notice) to a speaker 
   await n.ask('rm -rf ~'); // queued behind the report
   await n.hear('Aye aye.'); // notes the report; the approval is briefed unasked
   assert.match(n.last(), HEADLINE);
-  n.radio.playback({ id: n.said.at(-1).id, state: 'start' });
+  // H4 r7 finding 1: no playback report masks it here; typed while the
+  // approval came up, it was still not asked for.
   await n.hear('Aye aye.');
   assert.deepEqual(n.allowed(), []);
+  assert.match(n.last(), HEADLINE);
 });
 
 test('ruling 2: playback reported on the headline short of its end takes the carve-out away', async () => {
