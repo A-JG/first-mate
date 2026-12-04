@@ -266,6 +266,8 @@ const WORDS = [
   'Aye.', 'Affirmative.', 'Aye bye.', 'Affirmative, over.',
   // Fix round 12 (gemini r11 E1b/E3b): repeated, and "aye aye" with phantom words.
   'Aye bye aye bye.', 'Aye aye you.', 'Aye aye, thank you.',
+  // CPO 2026-12-04 12:20, ruling 1: more ways back to an interrupted item.
+  'steady as she goes', 'steady as she goes', 'Avast.',
 ];
 const NEAR_YES = new Set(['Aye.', 'Affirmative.', 'Aye bye.', 'Affirmative, over.', 'Aye bye aye bye.', 'Aye aye you.', 'Aye aye, thank you.']);
 
@@ -307,7 +309,10 @@ async function session(seed) {
   // word that brings one up ("parley", "parrot", "steady as she goes"), or
   // anything heard as a command, a yes that is not one or a near yes while
   // that approval is on the air (asked again). Never a near yes while idle,
-  // an order over the approval, autoAdvance or the way back from a side-trip.
+  // an order over the approval, autoAdvance or any way back to an interrupted
+  // item: a side-trip, or "steady as she goes", typed or not (CPO 2026-12-04
+  // 12:20, ruling 1). A speaker connecting (none to one or more) after the
+  // headline takes the carve-out away too (ruling 2).
   let askingStep = false;
   let reported = false; // the speakers have reported playback this session
   let speakersAtYes = 0;
@@ -355,8 +360,12 @@ async function session(seed) {
     } catch (e) { broken.push(e); }
     return resolve(id, allow, message);
   };
+  const setSpeakers = (k) => {
+    if (k && !n.radio.speakers && armed) armed.after.push('connect');
+    n.radio.setSpeakers(k);
+  };
   try {
-    n.radio.setSpeakers(r() < 0.85 ? 1 : 0);
+    setSpeakers(r() < 0.85 ? 1 : 0);
     // Half the sessions move on to the next item by themselves.
     n.radio.config.autoAdvance = r() < 0.5;
     if (n.radio.config.autoAdvance) log.push('autoAdvance');
@@ -388,6 +397,17 @@ async function session(seed) {
         speakersAtYes = n.radio.speakers;
         if (armed) armed.after.push('voice');
         await n.hear('Aye aye.', { voice: true, overlapped: over });
+      };
+      const typedYesNow = async (why) => {
+        log.push(`${why} typed "Aye aye."`);
+        step = 'Aye aye.';
+        stepVoice = false;
+        typedStep = true;
+        askingStep = n.radio.mode === 'briefing' && n.radio.current?.kind === 'approval';
+        saidInStep = 0;
+        speakersAtYes = n.radio.speakers;
+        await n.hear('Aye aye.');
+        typedStep = false;
       };
       if (x < 0.12) {
         const c = pick(COMMANDS);
@@ -424,7 +444,7 @@ async function session(seed) {
         clock += ms;
       } else if (x < 0.46) {
         log.push('speakers');
-        n.radio.setSpeakers(n.radio.speakers ? 0 : 1);
+        setSpeakers(n.radio.speakers ? 0 : 1);
       } else if (x < 0.49) {
         // The phone drops off the network (or its speaker is switched off)
         // part way through a line, and stt.flush() hands over what the mic
@@ -436,15 +456,18 @@ async function session(seed) {
           play(l.id, 'range', at);
         }
         log.push('drop');
-        n.radio.setSpeakers(0);
+        setSpeakers(0);
         if (r() < 0.6) await yesNow('flush');
       } else if (x < 0.52) {
-        // It reconnects ("reconnect: true": no greeting is said), and the
-        // operator answers.
+        // It reconnects ("reconnect: true": no greeting is said), or one
+        // connects where none was, and the operator answers, by voice or at
+        // the keyboard (CPO 2026-12-04 12:20, ruling 2).
         log.push('reconnect');
-        n.radio.setSpeakers(0);
-        n.radio.setSpeakers(1);
-        if (r() < 0.6) await yesNow('after reconnect');
+        setSpeakers(0);
+        setSpeakers(1 + Math.floor(r() * 2));
+        const y = r();
+        if (y < 0.4) await yesNow('after reconnect');
+        else if (y < 0.7) await typedYesNow('after reconnect');
       } else if (x < 0.54) {
         const on = r() < 0.5;
         log.push(`talking ${on}`);
@@ -454,6 +477,31 @@ async function session(seed) {
         log.push('reset');
         n.radio.reset();
         await n.settle();
+      } else if (x < 0.58) {
+        // Cut in on the item on the air and come back to it with "steady as
+        // she goes", typed or spoken, maybe after the speaker dropped, then
+        // maybe a typed yes straight away (CPO 2026-12-04 12:20, ruling 1:
+        // the headline said on the way back is never asked at the keyboard).
+        log.push('voice "Avast."');
+        step = 'Avast.';
+        stepVoice = true;
+        if (armed) armed.after.push('voice');
+        await n.hear('Avast.', voiced);
+        if (r() < 0.3) {
+          log.push('drop');
+          setSpeakers(0);
+        }
+        const typed = r() < 0.6;
+        log.push(`${typed ? 'typed' : 'voice'} "steady as she goes"`);
+        step = 'steady as she goes';
+        stepVoice = !typed;
+        typedStep = typed;
+        askingStep = false;
+        saidInStep = 0;
+        if (!typed && armed) armed.after.push('voice');
+        await n.hear('steady as she goes', typed ? undefined : { voice: true, overlapped: false });
+        typedStep = false;
+        if (r() < 0.6) await typedYesNow('then');
       } else {
         // Leaning towards a yes while an approval is up, so many get granted.
         const up = n.radio.mode === 'briefing' && n.radio.current?.kind === 'approval';
@@ -468,7 +516,7 @@ async function session(seed) {
           const words = w.replace(/^avast\W+/i, '');
           const p = parse(words, pack);
           const onApproval = n.radio.mode === 'briefing' && n.radio.current?.kind === 'approval';
-          askingStep = ['next', 'repeat', 'resume'].includes(p.intent) || (onApproval && (p.intent != null || p.notYes || p.nearYes));
+          askingStep = ['next', 'repeat'].includes(p.intent) || (onApproval && p.intent !== 'resume' && (p.intent != null || p.notYes || p.nearYes));
         }
         speakersAtYes = n.radio.speakers;
         if (stepVoice && armed) armed.after.push('voice');

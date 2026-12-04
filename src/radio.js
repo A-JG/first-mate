@@ -72,9 +72,10 @@ export class Radio {
   // counts as the whole headline being the last thing shown, but only for a
   // typed yes, on a headline the operator asked for at the keyboard (`asked`,
   // passed down explicitly: a headline said by autoAdvance, by going back to
-  // an interrupted item after a side-trip, or by a notice is never asked,
-  // whatever was typed when it was said), when nothing was printed, spoken or
-  // played after it. Once the speakers have reported playback (`reporting`)
+  // an interrupted item (after a side-trip, or on "steady as she goes", typed
+  // or spoken), or by a notice is never asked, whatever was typed when it was
+  // said), when nothing was printed, spoken or played after it, and no speaker
+  // connected after it. Once the speakers have reported playback (`reporting`)
   // a headline counts only after its own "done" (CPO call 4). Any later output
   // to the operator (a tone, a pause or resume of playback; any other line
   // disarms outright), any voice step (an utterance heard by voice, even its
@@ -365,6 +366,11 @@ export class Radio {
   // nothing is paused or held over it. One not yet reported on stays unheard,
   // so only a typed yes (at the screen) can take it (see the invariant above).
   setSpeakers(n) {
+    // A speaker connecting (none to one or more) over a headline: the
+    // operator may now be following it by ear from part way, so the screen no
+    // longer counts as it read; a typed yes is answered by the whole headline
+    // again (CPO 2026-12-04 12:20, ruling 2).
+    if (n && !this.speakers && this.armed) this.armed.screen = false;
     this.speakers = n;
     if (!n) {
       // Playback stops where it was: a headline on the air is cut short, and
@@ -782,7 +788,10 @@ export class Radio {
         this.held = true;
         return this.say(this.#t('holding'));
       case 'resume':
-        return this.#resume({ asked: true });
+        // A resumed headline is never asked at the keyboard, even when
+        // "steady as she goes" was typed (CPO 2026-12-04 12:20, ruling 1):
+        // a typed yes on it needs a fresh "parley".
+        return this.#resume();
     }
 
     if (this.mode === 'confirming') {
