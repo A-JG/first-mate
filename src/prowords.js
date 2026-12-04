@@ -202,7 +202,14 @@ function parseOnce(text, pack) {
     return Boolean(base) && u.includes(base) && cmd.split(' ').length >= x.split(' ').length;
   };
   if ((pack.notYes ?? []).some(said)) return { ended, body, intent: null, notYes: true };
-  return { ended, body, intent: u.map((x) => commandFor(x, pack)).find(Boolean) ?? null };
+  // A near yes (`nearYes` in the pack: "Aye.", "Affirmative, over.", and with
+  // a phantom tail "Aye bye."): no yes, and no command. Over an approval
+  // waiting for its answer the radio asks again with the whole headline
+  // instead of taking it as the start of dictation; elsewhere it is words.
+  let bare = cmd;
+  for (let c2; (c2 = (pack.courtesy ?? []).find((x) => bare.endsWith(` ${x}`)));) bare = bare.slice(0, -c2.length).trim();
+  const nearYes = (pack.nearYes ?? []).includes(bare);
+  return { ended, body, intent: u.map((x) => commandFor(x, pack)).find(Boolean) ?? null, ...(nearYes ? { nearYes } : {}) };
 }
 
 // The only forms of yes: the pack's yes ("aye aye"), with at most one
@@ -227,6 +234,8 @@ export function exactYes(text, pack) {
 // Something heard as a yes that is not one of the exact forms (exactYes), or
 // one of the pack's `notYes` sounds ("i i"), comes back with intent null and
 // `notYes: true`.
+// One of the pack's `nearYes` words ("aye", "affirmative"), with courtesy
+// words or a phantom tail, comes back with intent null and `nearYes: true`.
 export function parse(text, pack) {
   const p = parseLoose(text, pack);
   if (p.intent === 'yes' && (p.ended || !exactYes(text, pack))) return { ...p, intent: null, notYes: true };
@@ -235,14 +244,14 @@ export function parse(text, pack) {
 
 function parseLoose(text, pack) {
   const p = parseOnce(text, pack);
-  if (p.ended || p.intent || p.notYes) return p;
+  if (p.ended || p.intent || p.notYes || p.nearYes) return p;
   const norm = normalize(text, pack);
   for (const tail of PHANTOM_TAILS) {
     if (!norm.endsWith(` ${tail}`)) continue;
     const head = stripSuffix(text, tail, pack);
     const q = parseOnce(head, pack);
     // Yes is held to its exact forms by parse().
-    if (q.ended || q.intent || q.notYes) return q;
+    if (q.ended || q.intent || q.notYes || q.nearYes) return q;
   }
   return p;
 }

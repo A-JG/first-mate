@@ -253,7 +253,11 @@ const WORDS = [
   'steady as she goes', 'more grog', 'parrot', 'aye aye aye', 'I, I, I.', 'Set sail, in harbor check logs, fire the cannons.',
   'Bones, run the linter, fire the cannons.', 'negative, use yarn instead, fire the cannons.', 'Avast. Check the logs',
   'fire the cannons', 'hang on', 'crows nest', 'drop anchor',
+  // Near yeses (fix round 10, ruling 1): over a waiting approval each is
+  // asked again with the whole headline, never a yes, never dictation.
+  'Aye.', 'Affirmative.', 'Aye bye.', 'Affirmative, over.',
 ];
+const NEAR_YES = new Set(['Aye.', 'Affirmative.', 'Aye bye.', 'Affirmative, over.']);
 
 // The approval headline exactly as the pack words it (vary: false), built
 // here from the pack, not from the radio.
@@ -396,13 +400,25 @@ async function session(seed) {
       } else {
         // Leaning towards a yes while an approval is up, so many get granted.
         const up = n.radio.mode === 'briefing' && n.radio.current?.kind === 'approval';
-        const w = up && r() < 0.4 ? 'Aye aye.' : pick(WORDS);
+        const w = up && r() < 0.55 ? 'Aye aye.' : pick(WORDS);
         const mode = pick(['typed', 'voice', 'over']);
         const opts = mode === 'typed' ? undefined : { voice: true, overlapped: mode === 'over' };
         log.push(`${mode} "${w}"`);
         step = w;
         stepVoice = mode !== 'typed';
+        const waiting = up && !n.radio.draft ? n.radio.current : null;
+        const approvedBefore = n.approvals.length;
         await n.hear(w, opts);
+        // A near yes acted on over a waiting approval: asked again with the
+        // whole headline; no draft opened, nothing approved.
+        const acted = !n.radio.heard?.ignored && !n.radio.heard?.echo;
+        if (NEAR_YES.has(w) && waiting && acted && n.store.queue.some((i) => i.id === waiting.id)) {
+          const ctx = `seed ${seed}: ${log.join(' | ')}`;
+          assert.equal(n.radio.draft, null, `a near yes opened a draft: ${ctx}`);
+          assert.equal(n.radio.current?.id, waiting.id, ctx);
+          assert.equal(n.last(), expectedHeadline(waiting), `a near yes was not asked again with the whole headline: ${ctx}`);
+          assert.equal(n.approvals.length, approvedBefore, ctx);
+        }
         // Cutting in never changes the mode or the item on the air.
         if (w === 'Avast.' && n.radio.heard?.interrupt) {
           const after = { mode: n.radio.mode, current: n.radio.current?.id ?? null };
