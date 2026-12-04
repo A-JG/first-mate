@@ -135,3 +135,52 @@ test('H4 r6 note: only whole words of the headline coming back count as its echo
     assert.deepEqual(n.allowed(), stands ? ['rm -rf ~'] : [], over);
   }
 });
+
+test('H4 r6 finding 1: a drop cuts a headline the operator was following by ear, even for a typed yes after it', async () => {
+  // Asked for by voice: the operator was listening, so a drop cuts it.
+  {
+    const n = net();
+    await n.ask('rm -rf ~'); // its notice goes by on the screen
+    n.radio.setSpeakers(1);
+    await n.hear('parley', SPOKEN);
+    assert.match(n.last(), HEADLINE);
+    n.radio.setSpeakers(0);
+    await n.hear('Aye aye.');
+    assert.deepEqual(n.allowed(), []);
+    assert.match(n.last(), HEADLINE);
+  }
+  // On speakers that report their progress, a line not reported done is
+  // still playing, however it was asked for.
+  {
+    const n = net();
+    n.radio.setSpeakers(1);
+    n.radio.playback({ id: n.radio.seq, state: 'done' });
+    await n.ask('rm -rf ~');
+    await n.hear('parley');
+    n.radio.setSpeakers(0);
+    await n.hear('Aye aye.');
+    assert.deepEqual(n.allowed(), []);
+  }
+  // A late progress report from the dropped speaker: cut where it says.
+  {
+    const n = net();
+    n.radio.setSpeakers(1);
+    await n.ask('rm -rf ~');
+    await n.hear('parley');
+    n.radio.setSpeakers(0);
+    n.radio.playback({ id: n.said.at(-1).id, state: 'range', at: 5 });
+    await n.hear('Aye aye.');
+    assert.deepEqual(n.allowed(), []);
+  }
+  // Asked for at the keyboard, on speakers that never report: read on the
+  // screen, so a typed yes stands (R18).
+  {
+    const n = net();
+    n.radio.setSpeakers(1);
+    await n.ask('rm -rf ~');
+    await n.hear('parley');
+    n.radio.setSpeakers(0);
+    await n.hear('Aye aye.');
+    assert.deepEqual(n.allowed(), ['rm -rf ~']);
+  }
+});
