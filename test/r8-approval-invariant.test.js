@@ -14,6 +14,7 @@ import { Store } from '../src/store.js';
 import { Agents } from '../src/agents.js';
 import { Radio } from '../src/radio.js';
 import { exactYes } from '../src/prowords.js';
+import { LINES } from '../src/lines.js';
 
 const pack = JSON.parse(readFileSync(new URL('../packs/pirate.json', import.meta.url), 'utf8'));
 const PROJECTS = [{ name: 'harbor', cwd: '/p/harbor', spoken: 'harbor' }];
@@ -177,8 +178,15 @@ test('H4 r5 finding 2: resuming an approval says the whole headline from the sta
     assert.deepEqual(n.allowed(), [], `${where} / ${back}`);
     assert.match(n.last(), HEADLINE('rm'), `${where} / ${back}: whole headline again`);
     assert.match(n.last(), /deletes files\. The agent says: Check server status\./);
+    // H4 r7 finding 1: the headline said on the way back from a side-trip
+    // was not asked for, and these speakers report playback (CPO call 4):
+    // only its own "done" lets a yes through, typed or spoken.
     await n.hear('Aye aye.');
-    assert.deepEqual(n.allowed(), ['rm -rf ~'], 'a yes after the whole headline approves it');
+    assert.deepEqual(n.allowed(), [], `${where} / ${back}: not heard yet`);
+    assert.match(n.last(), HEADLINE('rm'));
+    n.radio.playback({ id: n.said.at(-1).id, state: 'done' });
+    await n.hear('Aye aye.');
+    assert.deepEqual(n.allowed(), ['rm -rf ~'], 'a yes after the whole headline, heard, approves it');
   }
 });
 
@@ -259,6 +267,7 @@ const WORDS = [
 ];
 const NEAR_YES = new Set(['Aye.', 'Affirmative.', 'Aye bye.', 'Affirmative, over.']);
 
+const TYPE_YES = (LINES.typeYes ?? '').replace('{yes}', 'aye aye');
 // The approval headline exactly as the pack words it (vary: false), built
 // here from the pack, not from the radio.
 function expectedHeadline(item) {
@@ -277,19 +286,31 @@ async function session(seed) {
   const log = [];
   // What has happened since the last whole approval headline was said.
   // `heard`: a spoken yes needs the headline heard to its end: a speaker
-  // reported it "done", or no speaker was connected when it was said (it is
-  // on the screen). A drop, reconnect or cut before then leaves it unheard.
-  // `keyboard`: said in answer to something typed. `after`: what was shown,
-  // played or heard by voice after it (the keyboard carve-out, ruling 2).
+  // reported it "done" (and no report put it back on the air since). With no
+  // speaker connected a spoken yes is never taken (CPO call 3, 2026-12-03).
+  // `keyboard`: the keyboard carve-out could apply: the headline was the
+  // first line said in answer to a typed utterance (so not one said after an
+  // acknowledgement by autoAdvance or on the way back from a side-trip: fix
+  // round 11, H4 r7 finding 1), and the speakers had not reported playback
+  // (CPO call 4). This is worked out from the steps and the radio's output
+  // only, never from the radio's own flags. `after`: what was shown, played
+  // or heard by voice after it (ruling 2).
   let armed = null; // { itemId, lineId, since: [], heard, keyboard, after: [] }
   let step = null;
   let stepVoice = false;
   let typedStep = false; // the step under way is a typed utterance
+  let saidInStep = 0; // lines said so far in the step under way
+  let reported = false; // the speakers have reported playback this session
+  let speakersAtYes = 0;
   n.events.length = 0;
   const watch = (e) => {
     if (e.type === 'say') {
-      const item = e.text && n.store.queue.find((i) => i.kind === 'approval' && expectedHeadline(i) === e.text);
-      armed = item ? { itemId: item.id, lineId: e.id, since: [], heard: n.radio.speakers === 0, keyboard: typedStep, after: [] } : null;
+      saidInStep += 1;
+      // The headline alone, or after "No speaker is connected: type your
+      // aye aye." (CPO call 3).
+      const item = e.text && n.store.queue.find((i) => i.kind === 'approval' && [expectedHeadline(i), `${TYPE_YES} ${expectedHeadline(i)}`].includes(e.text));
+      const keyboard = typedStep && saidInStep === 1 && !(reported && n.radio.speakers);
+      armed = item ? { itemId: item.id, lineId: e.id, since: [], heard: false, keyboard, after: [] } : null;
       return;
     }
     if (!armed) return;
@@ -312,7 +333,7 @@ async function session(seed) {
       assert.equal(n.said.at(-1).id, armed.lineId, `something was said after the headline: ${ctx}`);
       assert.deepEqual(armed.since, [`heard:${step}`], `something happened between the headline and the yes: ${ctx}`);
       assert.ok(exactYes(step, pack), `approved on a word that is not a yes: ${ctx}`);
-      if (stepVoice) assert.ok(armed.heard, `a spoken yes approved a headline never heard to its end: ${ctx}`);
+      if (stepVoice) assert.ok(speakersAtYes && armed.heard, `a spoken yes approved a headline never heard to its end, or with no speaker: ${ctx}`);
       // A typed yes on a headline not heard to its end is the keyboard
       // carve-out: asked for at the keyboard, nothing shown, played or
       // spoken after it.
@@ -327,6 +348,18 @@ async function session(seed) {
   };
   try {
     n.radio.setSpeakers(r() < 0.85 ? 1 : 0);
+    // Half the sessions move on to the next item by themselves.
+    n.radio.config.autoAdvance = r() < 0.5;
+    if (n.radio.config.autoAdvance) log.push('autoAdvance');
+    const play = (id, state, at) => {
+      reported = true;
+      n.radio.playback({ id, state, at });
+      if (!armed) return;
+      if (state === 'done' && id >= armed.lineId) armed.heard = true;
+      else armed.after.push(`played:${id}:${state}`); // an earlier line, or short of its end
+      if ((state === 'start' || state === 'range') && id >= armed.lineId) armed.heard = false;
+      if (state === 'stopped' && id >= armed.lineId) armed.since.push('stopped');
+    };
     for (let s = 0; s < STEPS; s += 1) {
       const x = s === 0 ? 0 : r(); // every session opens with an approval asked
       const before = { mode: n.radio.mode, current: n.radio.current?.id ?? null };
@@ -334,6 +367,7 @@ async function session(seed) {
       step = null;
       stepVoice = false;
       typedStep = false;
+      saidInStep = 0;
       // A spoken yes, the way a phone sends one: "over" if the dispatcher
       // was talking, else plain.
       const yesNow = async (why) => {
@@ -341,6 +375,7 @@ async function session(seed) {
         log.push(`${why} voice "Aye aye."`);
         step = 'Aye aye.';
         stepVoice = true;
+        speakersAtYes = n.radio.speakers;
         if (armed) armed.after.push('voice');
         await n.hear('Aye aye.', { voice: true, overlapped: over });
       };
@@ -354,8 +389,7 @@ async function session(seed) {
       } else if (x < 0.27) {
         // The speaker finishes everything said so far.
         log.push(`play ${n.radio.seq} done`);
-        n.radio.playback({ id: n.radio.seq, state: 'done' });
-        if (armed) armed.heard = true;
+        play(n.radio.seq, 'done');
       } else if (x < 0.36) {
         // A speaker reports on a line, maybe late or out of order.
         const lines = n.radio.lines;
@@ -364,13 +398,11 @@ async function session(seed) {
           const state = pick(['start', 'range', 'done', 'done', 'stopped']);
           const at = Math.floor(r() * l.text.length);
           log.push(`play ${l.id} ${state} ${at}`);
-          n.radio.playback({ id: l.id, state, at });
-          if (state === 'stopped' && armed && l.id >= armed.lineId) armed.since.push('stopped');
-          if (state !== 'done' && armed && l.id >= armed.lineId) armed.after.push(`played:${state}`);
-          if (state === 'done' && armed && l.id >= armed.lineId) armed.heard = true;
+          play(l.id, state, at);
         }
       } else if (x < 0.39) {
         log.push('pause');
+        if (armed) armed.after.push('talking'); // the recogniser heard the operator start
         n.radio.pauseForOperator();
       } else if (x < 0.41) {
         log.push('dropped');
@@ -391,8 +423,7 @@ async function session(seed) {
         if (l && n.radio.speakers) {
           const at = Math.floor(r() * l.text.length);
           log.push(`play ${l.id} range ${at}`);
-          if (armed && l.id >= armed.lineId) armed.after.push('played:range');
-          n.radio.playback({ id: l.id, state: 'range', at });
+          play(l.id, 'range', at);
         }
         log.push('drop');
         n.radio.setSpeakers(0);
@@ -423,6 +454,7 @@ async function session(seed) {
         step = w;
         stepVoice = mode !== 'typed';
         typedStep = mode === 'typed';
+        speakersAtYes = n.radio.speakers;
         if (stepVoice && armed) armed.after.push('voice');
         const waiting = up && !n.radio.draft ? n.radio.current : null;
         const approvedBefore = n.approvals.length;

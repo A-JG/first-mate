@@ -463,7 +463,8 @@ wss.on('connection', (ws, req) => {
     send(ws, { type: 'state', state: radio.snapshot() });
     // Greet a fresh session; stay quiet on a reconnect after a dropout.
     if (!hello.reconnect) {
-      const greeting = { type: 'say', id: 0, text: radio.greeting(), rich: radio.greeting() };
+      const text = radio.greet();
+      const greeting = { type: 'say', id: 0, text, rich: text };
       send(ws, ws.role === 'radio' ? withVoice(greeting) : greeting);
     }
   };

@@ -46,6 +46,7 @@ export const LINES = {
   moreHint: '{More} for more.',
   ready: '{callsign} is ready.',
   needsApproval: '{callsign} needs approval.',
+  typeYes: 'No speaker is connected: type your {yes}.',
   working: '{n} working: {names}.',
   workingItem: '{callsign} on {project}',
   andOthers: ', and others',

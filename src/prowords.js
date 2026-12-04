@@ -206,9 +206,15 @@ function parseOnce(text, pack) {
   // a phantom tail "Aye bye."): no yes, and no command. Over an approval
   // waiting for its answer the radio asks again with the whole headline
   // instead of taking it as the start of dictation; elsewhere it is words.
-  let bare = cmd;
-  for (let c2; (c2 = (pack.courtesy ?? []).find((x) => bare.endsWith(` ${x}`)));) bare = bare.slice(0, -c2.length).trim();
-  const nearYes = (pack.nearYes ?? []).includes(bare);
+  // Courtesy words and phantom words after it ("Aye bye, captain.", "Aye,
+  // matey, thank you.", "Affirmative. Thanks for watching.") are taken off
+  // the end, word by word, however many; what is left is a near yes when
+  // every word of it is a word of one ("aye aye aye" too).
+  const tail = new Set([...(pack.courtesy ?? []), ...PHANTOM_TAILS.flatMap((x) => x.split(' '))]);
+  const near = new Set((pack.nearYes ?? []).flatMap((x) => x.split(' ')).filter((x) => !tail.has(x)));
+  const words = cmd.split(' ').filter(Boolean);
+  while (words.length > 1 && tail.has(words.at(-1))) words.pop();
+  const nearYes = words.length > 0 && words.every((x) => near.has(x));
   return { ended, body, intent: u.map((x) => commandFor(x, pack)).find(Boolean) ?? null, ...(nearYes ? { nearYes } : {}) };
 }
 
@@ -244,14 +250,16 @@ export function parse(text, pack) {
 
 function parseLoose(text, pack) {
   const p = parseOnce(text, pack);
-  if (p.ended || p.intent || p.notYes || p.nearYes) return p;
+  // A near yes is kept only when no phantom tail hides a command: "Aye aye.
+  // Thank you." is a yes, not a near one.
+  if (p.ended || p.intent || p.notYes) return p;
   const norm = normalize(text, pack);
   for (const tail of PHANTOM_TAILS) {
     if (!norm.endsWith(` ${tail}`)) continue;
     const head = stripSuffix(text, tail, pack);
     const q = parseOnce(head, pack);
     // Yes is held to its exact forms by parse().
-    if (q.ended || q.intent || q.notYes || q.nearYes) return q;
+    if (q.ended || q.intent || q.notYes) return q;
   }
   return p;
 }
