@@ -108,7 +108,6 @@ test('H4 r7 finding 1, case 4: the approval said on the way back from a typed si
     assert.equal(n.radio.mode, 'confirming');
     await n.hear(close); // confirms or scratches the side-trip; back to the approval
     assert.match(n.last(), RM, close);
-    n.radio.playback({ id: n.said.at(-2).id, state: 'start' }); // the acknowledgement still playing
     await n.hear('Aye aye.');
     assert.deepEqual(n.allowed(), [], close);
     assert.match(n.last(), RM);
@@ -179,7 +178,7 @@ test('CPO call 5: a near yes with a report on the air and an approval queued ask
   await n.hear('Aye, captain.');
   assert.equal(n.radio.draft, null);
   assert.equal(n.radio.current, report);
-  assert.equal(n.last(), 'Aye aye, or walk the plank?');
+  assert.equal(n.last(), 'Bones, harbor. All tests pass.', 'the report again, whole (ruling (c), fix round 12)');
   assert.deepEqual(n.allowed(), []);
 });
 

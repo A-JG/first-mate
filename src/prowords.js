@@ -6,15 +6,25 @@
 // are kept per pack.
 const memo = new WeakMap();
 
+const swapMemo = new WeakMap();
+function swaps(pack) {
+  let x = swapMemo.get(pack);
+  if (!x) {
+    x = Object.entries(pack.mishearings ?? {}).map(([from, to]) => [from, to, new RegExp(`(?<= )${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?= )`, 'g')]);
+    swapMemo.set(pack, x);
+  }
+  return x;
+}
+
 export function normalize(text, pack) {
   let seen = memo.get(pack);
   if (!seen) memo.set(pack, (seen = new Map()));
   const hit = seen.get(text);
   if (hit !== undefined) return hit;
   const swap = (s) => {
-    for (const [from, to] of Object.entries(pack.mishearings ?? {})) {
-      if (s.includes(` ${from} `)) s = s.split(` ${from} `).join(` ${to} `);
-    }
+    // Word by word, so a mishearing said twice in a row ("cap'n, cap'n") is
+    // swapped both times (a split on " capn " shares the space between them).
+    for (const [from, to, re] of swaps(pack)) if (s.includes(` ${from} `)) s = s.replace(re, to);
     return s;
   };
   const out = swap(swap(` ${text.toLowerCase()} `).replace(/['’]/g, '').replace(/[^a-z0-9]+/g, ' ')).trim();
@@ -202,19 +212,10 @@ function parseOnce(text, pack) {
     return Boolean(base) && u.includes(base) && cmd.split(' ').length >= x.split(' ').length;
   };
   if ((pack.notYes ?? []).some(said)) return { ended, body, intent: null, notYes: true };
-  // A near yes (`nearYes` in the pack: "Aye.", "Affirmative, over.", and with
-  // a phantom tail "Aye bye."): no yes, and no command. Over an approval
+  // A near yes (nearYes() below): no yes, and no command. Over an approval
   // waiting for its answer the radio asks again with the whole headline
   // instead of taking it as the start of dictation; elsewhere it is words.
-  // Courtesy words and phantom words after it ("Aye bye, captain.", "Aye,
-  // matey, thank you.", "Affirmative. Thanks for watching.") are taken off
-  // the end, word by word, however many; what is left is a near yes when
-  // every word of it is a word of one ("aye aye aye" too).
-  const tail = new Set([...(pack.courtesy ?? []), ...PHANTOM_TAILS.flatMap((x) => x.split(' '))]);
-  const near = new Set((pack.nearYes ?? []).flatMap((x) => x.split(' ')).filter((x) => !tail.has(x)));
-  const words = cmd.split(' ').filter(Boolean);
-  while (words.length > 1 && tail.has(words.at(-1))) words.pop();
-  const nearYes = words.length > 0 && words.every((x) => near.has(x));
+  const nearYes = isNearYes(cmd, pack);
   return { ended, body, intent: u.map((x) => commandFor(x, pack)).find(Boolean) ?? null, ...(nearYes ? { nearYes } : {}) };
 }
 
@@ -244,8 +245,31 @@ export function exactYes(text, pack) {
 // words or a phantom tail, comes back with intent null and `nearYes: true`.
 export function parse(text, pack) {
   const p = parseLoose(text, pack);
-  if (p.intent === 'yes' && (p.ended || !exactYes(text, pack))) return { ...p, intent: null, notYes: true };
+  // Heard as a yes but not one of its exact forms: never a yes. One with the
+  // shape of a near yes ("Aye aye you.", "Aye aye, thank you.", "Aye aye! Bye
+  // bye.") is a near yes as well, so over a queued approval it is asked again
+  // with that approval's headline.
+  if (p.intent === 'yes' && (p.ended || !exactYes(text, pack))) {
+    return { ...p, intent: null, notYes: true, ...(!p.ended && isNearYes(normalize(text, pack), pack) ? { nearYes: true } : {}) };
+  }
   return p;
+}
+
+// A near yes, the one table SECURITY.md ("The voice safety boundary") states:
+// one or more of the pack's `nearYes` phrases ("aye", "affirmative", "aye
+// bye"), end to end, said any number of times ("Aye bye aye bye.", "Aye aye
+// aye."), then any number of courtesy words (`courtesy`) or phantom words
+// (the words of PHANTOM_TAILS: "Aye bye, captain. Thank you.", "Aye aye
+// you."). An exact yes is tested first (exactYes): "aye aye" itself is never
+// a near yes. `norm`: the words as normalize() gives them.
+export function isNearYes(norm, pack) {
+  const tail = new Set([...(pack.courtesy ?? []), ...PHANTOM_TAILS.flatMap((x) => x.split(' '))]);
+  const words = String(norm ?? '').split(' ').filter(Boolean);
+  while (words.length && tail.has(words.at(-1))) words.pop();
+  const phrases = (pack.nearYes ?? []).map((x) => x.split(' ').filter(Boolean)).filter((x) => x.length);
+  // Phrases end to end from word i to the end (each step is at least one word).
+  const from = (i) => i === words.length || phrases.some((ph) => ph.every((x, k) => words[i + k] === x) && from(i + ph.length));
+  return words.length > 0 && from(0);
 }
 
 function parseLoose(text, pack) {
