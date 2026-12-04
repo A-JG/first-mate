@@ -1,0 +1,112 @@
+// H4 round 6 (2026-12-03), fix round 9, finding 1: a speaker that drops, is
+// switched off or reconnects part way through an approval headline leaves it
+// unheard. A spoken "Aye aye." after that is answered by the whole headline
+// again; it never approves. (The seeded fuzz in r8-approval-invariant.test.js
+// drives the same events at random: drop, reconnect, stt.flush().)
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { Store } from '../src/store.js';
+import { Agents } from '../src/agents.js';
+import { Radio } from '../src/radio.js';
+
+const pack = JSON.parse(readFileSync(new URL('../packs/pirate.json', import.meta.url), 'utf8'));
+const PROJECTS = [{ name: 'harbor', cwd: '/p/harbor', spoken: 'harbor' }];
+
+function net(config = {}) {
+  const said = [];
+  const approvals = [];
+  const store = new Store({ callsigns: pack.callsigns, crew: pack.crew });
+  let radio;
+  const agents = new Agents({ store, onItem: (item) => radio.notify(item), runTurn: () => new Promise(() => {}) });
+  radio = new Radio({
+    store, agents, pack, config: { vary: false, crosstalkMs: 1e9, ...config },
+    projects: () => PROJECTS,
+    route: async ({ text }) => ({ project: PROJECTS[0], callsign: null, title: 'task', instruction: text, readback: 'Readback.' }),
+    out: (e) => { if (e.type === 'say') said.push(e); },
+  });
+  const settle = async () => { await new Promise((r) => setImmediate(r)); await radio.chain; };
+  const hear = async (text, opts) => { await radio.hear(text, opts); await settle(); };
+  const thread = store.createThread({ project: 'harbor', cwd: '/p/harbor', title: 'work', role: 'fix' });
+  const ask = (command) => {
+    agents.requestApproval({ threadId: thread.id, toolName: 'Bash', input: { command, description: 'Check server status.' } })
+      .then((a) => approvals.push({ command, allow: a.allow }));
+    return settle();
+  };
+  const allowed = () => approvals.filter((a) => a.allow).map((a) => a.command);
+  return { radio, said, hear, ask, allowed, settle, last: () => said.at(-1)?.text };
+}
+
+const SPOKEN = { voice: true, overlapped: false };
+const HEADLINE = /^Bones, harbor\. Asks leave to run `?rm.* Aye aye, or walk the plank\?$/;
+
+test('H4 r6 finding 1: speaker drops 5 characters into the headline, reconnects, spoken yes: headline again, no approval', async () => {
+  for (const reconnect of [true, false]) {
+    const n = net();
+    n.radio.setSpeakers(1);
+    await n.ask('rm -rf ~');
+    await n.hear('parley');
+    const line = n.said.at(-1);
+    n.radio.playback({ id: line.id, state: 'range', at: 5 }); // the operator heard "Bones"
+    n.radio.setSpeakers(0); // the phone drops off mobile data
+    if (reconnect) n.radio.setSpeakers(1); // and comes back, saying nothing
+    assert.equal(n.radio.speaking(), false);
+    await n.hear('Aye aye.', SPOKEN); // or stt.flush() hands over the buffered yes
+    assert.deepEqual(n.allowed(), [], `reconnect=${reconnect}`);
+    assert.match(n.last(), HEADLINE, 'the whole headline is said again');
+    n.radio.playback({ id: n.said.at(-1).id, state: 'done' });
+    await n.hear('Aye aye.', SPOKEN);
+    assert.deepEqual(n.allowed(), ['rm -rf ~'], 'heard whole this time: the yes stands');
+  }
+});
+
+test('H4 r6 finding 1: a pause or a held barge-in does not outlive the speaker', async () => {
+  const n = net();
+  n.radio.setSpeakers(1);
+  await n.ask('rm -rf ~');
+  await n.hear('parley');
+  assert.ok(n.radio.pauseForOperator());
+  await n.hear('hang on', { voice: true, overlapped: true });
+  assert.ok(n.radio.paused && n.radio.crosstalk);
+  n.radio.setSpeakers(0);
+  assert.equal(n.radio.paused, null);
+  assert.equal(n.radio.crosstalk, null);
+  await n.hear('Aye aye.', SPOKEN);
+  assert.deepEqual(n.allowed(), []);
+});
+
+test('H4 r6 finding 1: a speaker that never reports the headline done never lets a spoken yes through', async () => {
+  const n = net();
+  n.radio.setSpeakers(1);
+  await n.ask('rm -rf ~');
+  await n.hear('parley');
+  const realNow = Date.now;
+  const t = realNow() + 120_000; // long past the stale-line window
+  Date.now = () => t;
+  try {
+    assert.equal(n.radio.speaking(), false);
+    await n.hear('Aye aye.', SPOKEN);
+  } finally { Date.now = realNow; }
+  assert.deepEqual(n.allowed(), []);
+});
+
+test('H4 r6 finding 1: a headline played to its end, then a drop, still takes a spoken yes', async () => {
+  const n = net();
+  n.radio.setSpeakers(1);
+  await n.ask('rm -rf ~');
+  await n.hear('parley');
+  n.radio.playback({ id: n.said.at(-1).id, state: 'done' });
+  n.radio.setSpeakers(0);
+  await n.hear('Aye aye.', SPOKEN);
+  assert.deepEqual(n.allowed(), ['rm -rf ~']);
+});
+
+test('H4 r6 finding 1: with no speaker the headline is on the screen whole: a spoken or typed yes stands', async () => {
+  for (const opts of [SPOKEN, undefined]) {
+    const n = net();
+    await n.ask('rm -rf ~');
+    await n.hear('parley');
+    await n.hear('Aye aye.', opts);
+    assert.deepEqual(n.allowed(), ['rm -rf ~']);
+  }
+});

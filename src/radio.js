@@ -59,6 +59,12 @@ export class Radio {
   // ignored over the dispatcher's voice), an interrupt, a cut in playback, or a
   // change of mode or of the item on the air disarms it. A yes that finds it disarmed is
   // answered by saying the whole headline again.
+  // For a spoken yes, "said" means heard to its end: with a speaker connected,
+  // the headline counts only once that speaker reports it played through
+  // ("done"). A speaker that drops, is switched off, reconnects, or never
+  // reports leaves it unheard, and a spoken yes after that is answered by the
+  // headline again. With no speaker at all the headline is on the screen,
+  // whole, the moment it is said; a typed yes is typed at that screen.
   #mode = 'idle';
   #current = null;
   get mode() { return this.#mode; }
@@ -150,7 +156,7 @@ export class Radio {
     const id = ++this.seq;
     const text = rich.replace(/`/g, '');
     this.lastSaid = rich;
-    this.armed = meta.arm && meta.itemId ? { itemId: meta.itemId, lineId: id } : null;
+    this.armed = meta.arm && meta.itemId ? { itemId: meta.itemId, lineId: id, heard: !this.speakers } : null;
     // A report is read in the voice of the crew member who wrote it.
     const item = meta.itemId && this.store.queue.find((i) => i.id === meta.itemId);
     const speaker = meta.speaker ?? (item ? this.store.thread(item.threadId)?.callsign : null) ?? null;
@@ -198,8 +204,9 @@ export class Radio {
     } else if (state === 'done' || state === 'stopped') {
       this.doneUpTo = Math.max(this.doneUpTo, id);
       if (this.onAir && this.onAir.id <= id) this.onAir = null;
-      // A headline cut short was not heard whole.
+      // A headline cut short was not heard whole; one played to its end was.
       if (state === 'stopped' && this.armed && id >= this.armed.lineId) this.armed = null;
+      if (state === 'done' && this.armed && id >= this.armed.lineId) this.armed.heard = true;
       // The paused line finished after all (a speaker that cannot pause).
       if (this.paused?.line && id >= this.paused.line.id) this.paused = null;
       this.#releaseNotice();
@@ -293,9 +300,18 @@ export class Radio {
     this.notify(item);
   }
 
+  // A speaker that drops or is switched off mid-line stops that line where it
+  // was: nothing more of it is heard, so nothing is paused or held over it.
+  // The approval invariant needs no special case for it: a headline is
+  // approved only once a speaker reported it played to its end (see above).
   setSpeakers(n) {
     this.speakers = n;
-    if (!n) { this.doneUpTo = this.seq; this.onAir = null; }
+    if (!n) {
+      this.doneUpTo = this.seq;
+      this.onAir = null;
+      this.paused = null;
+      this.#clearCrosstalk();
+    }
   }
 
   speaking() {
@@ -508,7 +524,7 @@ export class Radio {
       return this.#endDraft([...this.draft, p.body].filter(Boolean).join(' '));
     }
 
-    if (p.intent) return this.#command(p.intent);
+    if (p.intent) return this.#command(p.intent, { voice });
     // R15: "negative, <reason>" over an approval denies it at once, even when
     // the end phrase comes in a later chunk. The words that follow are the
     // reason: read back once the end phrase is heard, sent only on "aye aye".
@@ -651,7 +667,7 @@ export class Radio {
   }
 
   // ---- commands (a whole utterance that is a proword) ----
-  async #command(intent) {
+  async #command(intent, { voice = false } = {}) {
     // "next" ("parley", "weigh anchor") always lifts a hold ("drop anchor"),
     // whether the hold was set while idle, while a report was on the air, or
     // while a read-back waits for its answer.
@@ -706,7 +722,7 @@ export class Radio {
         return this.say(`${this.#t('movedBack', { callsign: cs })}${this.#waiting()}`);
       }
       if (item.kind === 'approval') {
-        if (intent === 'yes') return this.#approve(item);
+        if (intent === 'yes') return this.#approve(item, { voice });
         if (intent === 'no') {
           this.agents.resolveApproval(item.id, false);
           return this.#closeCurrent(this.#t('denied', { callsign: cs }));
@@ -953,9 +969,9 @@ export class Radio {
   // The one place an approval is granted. Unless this item's whole headline
   // is the last thing said, with nothing cut or switched since, the yes is not
   // taken: the headline is said again, whole, and waits for a fresh yes.
-  #approve(item) {
+  #approve(item, { voice = false } = {}) {
     const a = this.armed;
-    const whole = Boolean(a) && a.itemId === item.id && this.lines.at(-1)?.id === a.lineId
+    const whole = Boolean(a) && (a.heard || !voice) && a.itemId === item.id && this.lines.at(-1)?.id === a.lineId
       && this.mode === 'briefing' && this.current?.id === item.id && !this.interrupted;
     if (!whole) {
       this.heard = { ...this.heard, reask: true };

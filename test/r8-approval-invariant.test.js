@@ -232,6 +232,8 @@ test('R3: anything said over the headline stands between it and a yes; a long ec
 // Deterministic: the seed list is fixed here, so every run (and CI) replays
 // exactly the same sessions. A failure names its seed and its steps.
 const FUZZ_SEEDS = Array.from({ length: 5000 }, (_, i) => 1 + i * 7919);
+// Seed 233: the review's speaker-drop case (H4 round 6, finding 1).
+FUZZ_SEEDS.push(233);
 const STEPS = 18;
 
 function rng(seed) {
@@ -270,13 +272,17 @@ async function session(seed) {
   const n = net();
   const log = [];
   // What has happened since the last whole approval headline was said.
-  let armed = null; // { itemId, lineId, since: [] }
+  // `heard`: a spoken yes needs the headline heard to its end: a speaker
+  // reported it "done", or no speaker was connected when it was said (it is
+  // on the screen). A drop, reconnect or cut before then leaves it unheard.
+  let armed = null; // { itemId, lineId, since: [], heard }
   let step = null;
+  let stepVoice = false;
   n.events.length = 0;
   const watch = (e) => {
     if (e.type === 'say') {
       const item = e.text && n.store.queue.find((i) => i.kind === 'approval' && expectedHeadline(i) === e.text);
-      armed = item ? { itemId: item.id, lineId: e.id, since: [] } : null;
+      armed = item ? { itemId: item.id, lineId: e.id, since: [], heard: n.radio.speakers === 0 } : null;
       return;
     }
     if (!armed) return;
@@ -298,6 +304,7 @@ async function session(seed) {
       assert.equal(n.said.at(-1).id, armed.lineId, `something was said after the headline: ${ctx}`);
       assert.deepEqual(armed.since, [`heard:${step}`], `something happened between the headline and the yes: ${ctx}`);
       assert.ok(exactYes(step, pack), `approved on a word that is not a yes: ${ctx}`);
+      if (stepVoice) assert.ok(armed.heard, `a spoken yes approved a headline never heard to its end: ${ctx}`);
       assert.equal(armed.mode, 'briefing', ctx);
       granted += 1;
     } catch (e) { broken.push(e); }
@@ -310,6 +317,16 @@ async function session(seed) {
       const before = { mode: n.radio.mode, current: n.radio.current?.id ?? null };
       if (armed) armed.mode = before.mode;
       step = null;
+      stepVoice = false;
+      // A spoken yes, the way a phone sends one: "over" if the dispatcher
+      // was talking, else plain.
+      const yesNow = async (why) => {
+        const over = n.radio.speaking();
+        log.push(`${why} voice "Aye aye."`);
+        step = 'Aye aye.';
+        stepVoice = true;
+        await n.hear('Aye aye.', { voice: true, overlapped: over });
+      };
       if (x < 0.12) {
         const c = pick(COMMANDS);
         log.push(`ask ${c}`);
@@ -321,6 +338,7 @@ async function session(seed) {
         // The speaker finishes everything said so far.
         log.push(`play ${n.radio.seq} done`);
         n.radio.playback({ id: n.radio.seq, state: 'done' });
+        if (armed) armed.heard = true;
       } else if (x < 0.36) {
         // A speaker reports on a line, maybe late or out of order.
         const lines = n.radio.lines;
@@ -331,6 +349,7 @@ async function session(seed) {
           log.push(`play ${l.id} ${state} ${at}`);
           n.radio.playback({ id: l.id, state, at });
           if (state === 'stopped' && armed && l.id >= armed.lineId) armed.since.push('stopped');
+          if (state === 'done' && armed && l.id >= armed.lineId) armed.heard = true;
         }
       } else if (x < 0.39) {
         log.push('pause');
@@ -346,6 +365,34 @@ async function session(seed) {
       } else if (x < 0.46) {
         log.push('speakers');
         n.radio.setSpeakers(n.radio.speakers ? 0 : 1);
+      } else if (x < 0.49) {
+        // The phone drops off the network (or its speaker is switched off)
+        // part way through a line, and stt.flush() hands over what the mic
+        // had buffered: often the yes the operator was saying.
+        const l = n.radio.lines.at(-1);
+        if (l && n.radio.speakers) {
+          const at = Math.floor(r() * l.text.length);
+          log.push(`play ${l.id} range ${at}`);
+          n.radio.playback({ id: l.id, state: 'range', at });
+        }
+        log.push('drop');
+        n.radio.setSpeakers(0);
+        if (r() < 0.6) await yesNow('flush');
+      } else if (x < 0.52) {
+        // It reconnects ("reconnect: true": no greeting is said), and the
+        // operator answers.
+        log.push('reconnect');
+        n.radio.setSpeakers(0);
+        n.radio.setSpeakers(1);
+        if (r() < 0.6) await yesNow('after reconnect');
+      } else if (x < 0.54) {
+        const on = r() < 0.5;
+        log.push(`talking ${on}`);
+        n.radio.setUserTalking(on);
+      } else if (x < 0.55) {
+        log.push('reset');
+        n.radio.reset();
+        await n.settle();
       } else {
         // Leaning towards a yes while an approval is up, so many get granted.
         const up = n.radio.mode === 'briefing' && n.radio.current?.kind === 'approval';
@@ -354,6 +401,7 @@ async function session(seed) {
         const opts = mode === 'typed' ? undefined : { voice: true, overlapped: mode === 'over' };
         log.push(`${mode} "${w}"`);
         step = w;
+        stepVoice = mode !== 'typed';
         await n.hear(w, opts);
         // Cutting in never changes the mode or the item on the air.
         if (w === 'Avast.' && n.radio.heard?.interrupt) {
