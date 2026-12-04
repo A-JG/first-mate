@@ -24,6 +24,7 @@ Please report it privately through GitHub: **Security → Report a vulnerability
      - a here-document only with a plain tag (`EOF`, `'EOF'`, `"EOF"`, `-EOF`), ended by a line that is the tag, and a body with no quote, backslash, backtick, `$(`, `<(`, `>(` or `${`; no here-strings (`<<<`); a tag that is not plain makes the reader read every later line as commands, held to these rules;
      - a `#` comment with no quote, backtick, backslash or `$(` in it;
      - no `case`;
+     - no quote in a program word (`r'm'`, `"git"`);
      - no path with a `.` or `..` segment (a leading `./` is fine) and no `~user`, `~+` or `~-`;
      - every option given to a wrapper (`sudo`, `env`, `timeout`, `flock` …) is one its table in `src/brief.js` lists;
      - code given as a string (`sh -c`, `su -c`, `flock -c`, `script -c`, `env -S`, `eval`) keeps to these rules too, at most three levels deep.
