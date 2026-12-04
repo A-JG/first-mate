@@ -255,13 +255,13 @@ export class Radio {
       if (this.onAir && this.onAir.id <= id) this.onAir = null;
       // A headline cut short was not heard whole; one played to its end was.
       if (state === 'stopped') this.#cutShort(id);
-      if (state === 'done' && this.armed && id >= this.armed.lineId) this.armed.heard = true;
+      if (state === 'done' && this.armed && id === this.armed.lineId) this.armed.heard = true;
     }
     // Anything but the headline's own "done" (the headline reported short of
     // its end, an earlier line still playing, a stale "done" for an earlier
     // line): the operator is hearing lines, not reading the headline, so the
     // keyboard carve-out no longer applies (CPO call 4).
-    if (this.armed && !(state === 'done' && id >= this.armed.lineId)) this.armed.screen = false;
+    if (this.armed && !(state === 'done' && id === this.armed.lineId)) this.armed.screen = false;
     if (state === 'done' || state === 'stopped') {
       // The paused line finished after all (a speaker that cannot pause).
       if (this.paused?.line && id >= this.paused.line.id) this.paused = null;
@@ -584,7 +584,9 @@ export class Radio {
     if ((p.notYes || (p.nearYes && approvalWaits)) && !this.draft) {
       this.heard = { ...this.heard, intent: null, reask: true };
       if (this.mode === 'briefing' || this.mode === 'confirming') return this.#reask();
-      if (p.nearYes) {
+      if (p.nearYes && approvalWaits) {
+        // Not asked for: the queued headline comes up in answer to a near
+        // yes, so it is never taken as read on the screen (H4 r8 A13).
         const item = this.store.queue.find((i) => i.kind === 'approval');
         this.current = item;
         this.detail = 0;
@@ -1041,6 +1043,12 @@ export class Radio {
     this.detail = 0;
     this.mode = 'briefing';
     if (item.kind === 'approval') return this.#sayApproval(item, { asked });
+    return this.#sayReport(item);
+  }
+
+  // A report from the start: who, the headline, the ask.
+  #sayReport(item) {
+    const thread = this.store.thread(item.threadId);
     const who = this.#t('who', { callsign: thread?.callsign ?? 'Unknown', project: this.#spoken(thread) });
     const more = item.brief.details.length ? ` ${this.#t('moreHint')}` : '';
     const headline = this.#agentText(item.brief.headline, item) || this.#t('nothingReported');
@@ -1063,8 +1071,11 @@ export class Radio {
 
   // Asked again: over an approval, its whole headline (which ends with the
   // question), so the yes that follows answers what was just heard.
+  // Over a report, the report whole (who, headline and ask: CPO 2026-12-03
+  // 22:28, ruling (c)), never only "aye aye, or walk the plank?".
   #reask() {
     if (this.mode === 'briefing' && this.current?.kind === 'approval') return this.#sayApproval(this.current, { asked: true });
+    if (this.mode === 'briefing' && this.current && this.store.queue.some((i) => i.id === this.current.id)) return this.#sayReport(this.current);
     return this.say(this.#t('yesNo'));
   }
 

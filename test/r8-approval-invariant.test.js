@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
 import { Store } from '../src/store.js';
 import { Agents } from '../src/agents.js';
 import { Radio } from '../src/radio.js';
-import { exactYes } from '../src/prowords.js';
+import { exactYes, parse } from '../src/prowords.js';
 import { LINES } from '../src/lines.js';
 
 const pack = JSON.parse(readFileSync(new URL('../packs/pirate.json', import.meta.url), 'utf8'));
@@ -264,8 +264,10 @@ const WORDS = [
   // Near yeses (fix round 10, ruling 1): over a waiting approval each is
   // asked again with the whole headline, never a yes, never dictation.
   'Aye.', 'Affirmative.', 'Aye bye.', 'Affirmative, over.',
+  // Fix round 12 (gemini r11 E1b/E3b): repeated, and "aye aye" with phantom words.
+  'Aye bye aye bye.', 'Aye aye you.', 'Aye aye, thank you.',
 ];
-const NEAR_YES = new Set(['Aye.', 'Affirmative.', 'Aye bye.', 'Affirmative, over.']);
+const NEAR_YES = new Set(['Aye.', 'Affirmative.', 'Aye bye.', 'Affirmative, over.', 'Aye bye aye bye.', 'Aye aye you.', 'Aye aye, thank you.']);
 
 const TYPE_YES = (LINES.typeYes ?? '').replace('{yes}', 'aye aye');
 // The approval headline exactly as the pack words it (vary: false), built
@@ -300,6 +302,13 @@ async function session(seed) {
   let stepVoice = false;
   let typedStep = false; // the step under way is a typed utterance
   let saidInStep = 0; // lines said so far in the step under way
+  // The typed utterance under way asks for an approval headline (fix round
+  // 12, H4 r8: the first line said in a typed step is not enough): a command
+  // word that brings one up ("parley", "parrot", "steady as she goes"), or
+  // anything heard as a command, a yes that is not one or a near yes while
+  // that approval is on the air (asked again). Never a near yes while idle,
+  // an order over the approval, autoAdvance or the way back from a side-trip.
+  let askingStep = false;
   let reported = false; // the speakers have reported playback this session
   let speakersAtYes = 0;
   n.events.length = 0;
@@ -309,7 +318,7 @@ async function session(seed) {
       // The headline alone, or after "No speaker is connected: type your
       // aye aye." (CPO call 3).
       const item = e.text && n.store.queue.find((i) => i.kind === 'approval' && [expectedHeadline(i), `${TYPE_YES} ${expectedHeadline(i)}`].includes(e.text));
-      const keyboard = typedStep && saidInStep === 1 && !(reported && n.radio.speakers);
+      const keyboard = typedStep && askingStep && saidInStep === 1 && !(reported && n.radio.speakers);
       armed = item ? { itemId: item.id, lineId: e.id, since: [], heard: false, keyboard, after: [] } : null;
       return;
     }
@@ -355,7 +364,7 @@ async function session(seed) {
       reported = true;
       n.radio.playback({ id, state, at });
       if (!armed) return;
-      if (state === 'done' && id >= armed.lineId) armed.heard = true;
+      if (state === 'done' && id === armed.lineId) armed.heard = true; // only the headline's own (R11-B4b)
       else armed.after.push(`played:${id}:${state}`); // an earlier line, or short of its end
       if ((state === 'start' || state === 'range') && id >= armed.lineId) armed.heard = false;
       if (state === 'stopped' && id >= armed.lineId) armed.since.push('stopped');
@@ -367,6 +376,7 @@ async function session(seed) {
       step = null;
       stepVoice = false;
       typedStep = false;
+      askingStep = false;
       saidInStep = 0;
       // A spoken yes, the way a phone sends one: "over" if the dispatcher
       // was talking, else plain.
@@ -454,6 +464,12 @@ async function session(seed) {
         step = w;
         stepVoice = mode !== 'typed';
         typedStep = mode === 'typed';
+        {
+          const words = w.replace(/^avast\W+/i, '');
+          const p = parse(words, pack);
+          const onApproval = n.radio.mode === 'briefing' && n.radio.current?.kind === 'approval';
+          askingStep = ['next', 'repeat', 'resume'].includes(p.intent) || (onApproval && (p.intent != null || p.notYes || p.nearYes));
+        }
         speakersAtYes = n.radio.speakers;
         if (stepVoice && armed) armed.after.push('voice');
         const waiting = up && !n.radio.draft ? n.radio.current : null;
