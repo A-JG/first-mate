@@ -5,7 +5,7 @@ These evals check that First Mate turns noisy speech into the right action: the 
 ```bash
 npm run eval                      # deterministic gate, judge calibration, then the scorecard
 npm run eval:deterministic        # 180 cases, under a second, no model calls
-npm run eval:calibrate            # judge calibration from recorded verdicts, no model calls
+npm run eval:calibrate            # calibration replay (recorded verdicts): replays fixtures/judge-replay*.jsonl, calls no model
 npm run eval:record               # re-record the router's live answers (claude -p, Haiku)
 npm run eval:record:missing       # keep recorded answers, ask Haiku only for router calls with none
 npm run eval:calibrate:record     # re-record the judge's live verdicts (claude -p, Sonnet)
@@ -87,7 +87,7 @@ The original 80 traces turned out too easy: both judges agreed with every label,
 
 **What the judge does not measure yet.** It is calibrated on the labelled traces only. Nothing yet runs it over the router's recorded answers (`fixtures/router-replay.jsonl`), and the deterministic gate scores the router's action, project, thread, crew, session and role, not the wording of its instruction or read-back. So a router prompt that drops "don't touch the migrations", re-recorded with `npm run eval:record`, would still pass. Judging the recorded instructions and read-backs is planned.
 
-In CI the judge's verdicts are replayed from `fixtures/judge-replay.jsonl`, keyed by a hash of the model, the rubric and the trace, so editing the rubric fails the gate until the verdicts are recorded again with `npm run eval:calibrate:record`. The default judge is Sonnet. Set `FIRSTMATE_JUDGE_MODEL` to calibrate another model; it gets its own replay and results files. Haiku is recorded too (`fixtures/judge-replay-haiku.jsonl`) and shown in the scorecard for comparison, without gating.
+In CI, and in `npm run eval:calibrate`, this is a calibration replay (recorded verdicts): the judge's verdicts are replayed from `fixtures/judge-replay.jsonl`, keyed by a hash of the model, the rubric and the trace, so editing the rubric fails the gate until the verdicts are recorded again with `npm run eval:calibrate:record`. The default judge is Sonnet. Set `FIRSTMATE_JUDGE_MODEL` to calibrate another model; it gets its own replay and results files. Haiku is recorded too (`fixtures/judge-replay-haiku.jsonl`) and shown in the scorecard for comparison, without gating.
 
 **The labels were written by the agent that built this suite, not by a person.** A model judging labels written by a model of the same family may agree more easily than it would with a person. Relabelling by hand, and adding real traces where the router went wrong, are open items.
 

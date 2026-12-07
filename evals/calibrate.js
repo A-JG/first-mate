@@ -8,7 +8,8 @@
 // "Positive" is a pass: TPR is the share of traces labelled pass that the
 // judge passes, TNR the share labelled fail that it fails.
 //
-//   node evals/calibrate.js            replay recorded verdicts (CI; no key, no cost)
+//   node evals/calibrate.js            calibration replay (recorded verdicts): replays
+//                                      evals/fixtures/judge-replay*.jsonl; calls no model (CI; no key, no cost)
 //   node evals/calibrate.js --live     ask the judge model now, through `claude -p`
 //   node evals/calibrate.js --record   ask now and save the verdicts for replay
 //   node evals/calibrate.js --record-missing   keep recorded verdicts, ask only for traces with none
@@ -145,7 +146,9 @@ if (isMain) {
   writeFileSync(RESULTS, `${JSON.stringify(result, null, 2)}\n`);
 
   const f = (x) => x.toFixed(3);
-  console.log(`Judge calibration: ${JUDGE_MODEL}, rubric ${rubricHash()}, ${result.judge.mode}, ${pairs.length}/${traces.length} traces`);
+  // Replay calls no model: it replays evals/fixtures/judge-replay*.jsonl.
+  const what = live ? 'Judge calibration, live' : 'Judge calibration replay (recorded verdicts)';
+  console.log(`${what}: ${JUDGE_MODEL}, rubric ${rubricHash()}, ${pairs.length}/${traces.length} traces${live ? '' : `, from evals/fixtures/judge-replay${suffix}.jsonl, no model called`}`);
   console.log(`  confusion matrix (rows: label, columns: judge)`);
   console.log(`              judge pass  judge fail`);
   console.log(`  label pass  ${String(all.tp).padStart(10)}  ${String(all.fn).padStart(10)}`);
@@ -155,9 +158,9 @@ if (isMain) {
   if (result.p95Ms !== null) console.log(`  judge latency (recorded): median ${result.medianMs} ms, p95 ${result.p95Ms} ms`);
   for (const d of disagreements) console.log(`  disagrees ${d.id}: label ${d.label}, judge ${d.verdict}: ${d.critique}`);
   if (problems.length) {
-    console.log(`\nCALIBRATION GATE FAILED:\n${problems.map((p) => `  - ${p}`).join('\n')}`);
+    console.log(`\n${live ? 'CALIBRATION' : 'CALIBRATION REPLAY (RECORDED VERDICTS)'} GATE FAILED:\n${problems.map((p) => `  - ${p}`).join('\n')}`);
     process.exitCode = 1;
   } else {
-    console.log('\nCalibration gate passed.');
+    console.log(`\n${live ? 'Calibration' : 'Calibration replay (recorded verdicts)'} gate passed.`);
   }
 }

@@ -65,7 +65,7 @@ Routing misses:
 - `fm-173`: role odd (wanted build), crew Cookie (wanted Chips)
 - `fm-174`: role odd (wanted build), crew Cookie (wanted Chips)
 
-## Binary judge calibration: sonnet gates, sonnet vs haiku compared
+## Binary judge calibration replay (recorded verdicts): sonnet gates, sonnet vs haiku compared
 
 One question, "did the routed order keep what the operator meant?", checked against 119 labelled traces (56 pass, 63 fail): the 80 original traces plus a hard split of 39 near misses and borderline passes ([hard-negatives.jsonl](hard-negatives.jsonl)): right project but wrong crew trade, a plausible summary that drops a prohibition, a guessed project where a question was needed, a polite sentence turned into blanket permission, near-homophone commands, and terse orders that are still valid. The hard split must clear the same bar on its own. Verdicts recorded live with `npm run eval:calibrate:record` (and `FIRSTMATE_JUDGE_MODEL=haiku`), replayed in CI. Rubric `41657dbf0541`.
 

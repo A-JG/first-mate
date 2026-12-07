@@ -86,7 +86,7 @@ if (cal) {
   const a = cal.all;
   const judges = [cal, calHaiku].filter(Boolean);
   const f3 = (x) => x.toFixed(3);
-  lines.push(`## Binary judge calibration: ${cal.judge.model} gates, ${judges.map((j) => j.judge.model).join(' vs ')} compared`, '');
+  lines.push(`## Binary judge ${cal.judge.mode === 'replay' ? 'calibration replay (recorded verdicts)' : 'calibration, live'}: ${cal.judge.model} gates, ${judges.map((j) => j.judge.model).join(' vs ')} compared`, '');
   lines.push(`One question, "did the routed order keep what the operator meant?", checked against ${cal.traces.total} labelled traces (${cal.traces.pass} pass, ${cal.traces.fail} fail): the ${cal.traces.total - (cal.traces.hard ?? 0)} original traces plus a hard split of ${cal.traces.hard ?? 0} near misses and borderline passes ([hard-negatives.jsonl](hard-negatives.jsonl)): right project but wrong crew trade, a plausible summary that drops a prohibition, a guessed project where a question was needed, a polite sentence turned into blanket permission, near-homophone commands, and terse orders that are still valid. The hard split must clear the same bar on its own. Verdicts recorded live with \`npm run eval:calibrate:record\` (and \`FIRSTMATE_JUDGE_MODEL=haiku\`), replayed in CI. Rubric \`${cal.judge.rubric}\`.`, '');
   lines.push(`| Confusion matrix | ${judges.map((j) => `${j.judge.model}: judge pass | ${j.judge.model}: judge fail`).join(' | ')} |`);
   lines.push(`|---|${judges.map(() => '---|---|').join('')}`);

@@ -54,7 +54,7 @@ flowchart LR
     taxonomy["Failure taxonomy and baseline<br/>error analysis: built"]:::built
     detgate["Deterministic gate: commands, end phrase,<br/>safety, schema, existence, latency: built"]:::built
     replay["Router accuracy on recorded<br/>live Haiku answers: built"]:::built
-    judge["Binary LLM judge, calibrated:<br/>TPR, TNR, kappa: built"]:::built
+    judge["Binary LLM judge, calibration replay<br/>(recorded verdicts): TPR, TNR,<br/>kappa: built"]:::built
     hardneg["Hard-negative calibration split,<br/>39 near misses, gated on its own,<br/>Sonnet vs Haiku: built"]:::built
     labels["Calibration labels reviewed<br/>by a person: planned"]:::planned
     ci["CI eval gate on pull requests,<br/>scorecard in job summary: built"]:::built
@@ -113,7 +113,7 @@ flowchart LR
 | Traces keep transcript text and error messages only with `FIRSTMATE_TRACE_CONTENT=1`; otherwise a failed span records `error.type` only | built | `src/trace.js` (`fail`) | `test/rulings.test.js` (R12) and H5 spec tests |
 | Deterministic eval gate | built | `evals/run-deterministic.js` | `npm run eval:deterministic`, in CI |
 | Router accuracy on recorded answers | built | `evals/fixtures/router-replay.jsonl` | 73 live Haiku answers recorded 2026-12-01 (43 from the first round, 30 for the stress cases), replayed in CI; the two cut-in answers for `fm-163` and `fm-164` were dropped when only "avast" came to cut in (PO ruling R2) |
-| Binary judge and calibration | built | `evals/judge.js`, `evals/calibrate.js` | 119 traces labelled by the agent that built them, recorded live with Sonnet and Haiku 2026-12-01; person review planned. The gate fails if `hard-negatives.jsonl` is missing or empty |
+| Binary judge and calibration | built | `evals/judge.js`, `evals/calibrate.js` | Calibration replay (recorded verdicts): `npm run eval:calibrate` replays `evals/fixtures/judge-replay*.jsonl` and calls no model. 119 traces labelled by the agent that built them, recorded live with Sonnet and Haiku 2026-12-01; person review planned. The gate fails if `hard-negatives.jsonl` is missing or empty |
 | The judge measures the router's own instruction and read-back text on the recorded answers | planned | | Today the deterministic gate checks action, project, thread, crew, session and role, not the wording; the judge only runs on the labelled calibration traces |
 | Hard-negative calibration split (wrong crew trade, dropped prohibition, guessed project, polite blanket permission, near-homophones, terse passes) | built | `evals/hard-negatives.jsonl` | 39 synthetic traces; gated on their own (TPR, TNR, kappa); caught the first rubric passing wrong crew trades (Sonnet hard-split kappa 0.742) before the crew-trade rule; one live run per rubric |
 | OpenTelemetry spans | built | `src/trace.js` | Unit test; `--trace` in CI writes them as an artifact |
