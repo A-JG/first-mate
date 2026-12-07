@@ -50,7 +50,8 @@ export function judgePrompt(trace) {
       `  instruction: ${r.instruction}`,
       `  read-back: ${r.readback}`,
     ].filter(Boolean).join('\n');
-  return `Listed projects: ${PROJECT_NAMES.join(', ')}\n\nTranscript:\n  "${trace.transcript}"\n\nRouted order:\n${order}`;
+  // A trace may list its own projects (a peer computer's copies, "name@computer").
+  return `Listed projects: ${(trace.projects ?? PROJECT_NAMES).join(', ')}\n\nTranscript:\n  "${trace.transcript}"\n\nRouted order:\n${order}`;
 }
 
 export const keyOf = (prompt, model = JUDGE_MODEL) => createHash('sha256').update(`${model}\n${RUBRIC}\n${prompt}`).digest('hex').slice(0, 20);

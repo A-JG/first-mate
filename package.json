@@ -17,6 +17,7 @@
     "eval": "node evals/run-deterministic.js && node evals/calibrate.js && node evals/scorecard.js",
     "eval:deterministic": "node evals/run-deterministic.js",
     "eval:record": "node evals/run-deterministic.js --record",
+    "eval:record:missing": "node evals/run-deterministic.js --record-missing",
     "eval:calibrate": "node evals/calibrate.js",
     "eval:calibrate:live": "node evals/calibrate.js --live",
     "eval:calibrate:record": "node evals/calibrate.js --record",

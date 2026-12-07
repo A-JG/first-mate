@@ -40,6 +40,18 @@ export function fromSentence(rich, at) {
 }
 
 const STALE_MS = 45000; // a line nobody reported on is assumed finished after this
+const CROSSTALK_MS = 4000; // a held voice burst is dropped after this long without more speech
+
+// How people cut into someone talking. An utterance over the dispatcher that
+// starts with one of these is the operator, even if it names nothing else.
+export const BARGE_IN = ['wait', 'hang on', 'hold on', 'hold it', 'stop', 'no', 'nope', 'sorry', 'actually', 'excuse me',
+  'hey', 'question', 'quick question', 'one sec', 'one second', 'but', 'first mate', 'go back', 'say again', 'repeat that',
+  'slow down', 'never mind', 'scratch that', 'skip', 'what', 'why', 'how'];
+
+// Short words that say nothing about what is being talked about.
+const STOPWORDS = new Set(['that', 'this', 'there', 'their', 'they', 'them', 'then', 'than', 'with', 'have', 'from', 'were',
+  'will', 'would', 'what', 'when', 'where', 'which', 'your', 'youre', 'yeah', 'just', 'like', 'some', 'about', 'been',
+  'into', 'okay', 'well', 'also', 'here', 'only', 'very', 'over', 'it', 'its', 'ill', 'were', 'dont', 'cant', 'gonna']);
 
 export class Radio {
   constructor({ store, agents, route, sort, projects, sessions, createProject, pack, out, config = {} }) {
@@ -74,7 +86,9 @@ export class Radio {
     this.heldNotice = null; // an announcement waiting for a gap in the conversation
     this.paused = null; // { line, at }: playback paused because the operator started talking
     this.epoch = 0; // bumped by reset(); utterances queued before it are dropped
-    this.heard = null; // how the last utterance parsed: { intent, ended, interrupt }, for traces and evals
+    this.heard = null; // how the last utterance parsed: { intent, ended, interrupt, crosstalk }, for traces and evals
+    this.crosstalk = null; // a voice burst over the dispatcher, held until it is clear who spoke
+    this.crosstalkTimer = null;
   }
 
   // ---- vocabulary ----
@@ -179,8 +193,75 @@ export class Radio {
 
   // The recogniser heard nothing worth acting on (too quiet, too unsure).
   dropped() {
-    this.chain = this.chain.then(() => { if (this.paused && !this.draft) this.#unpause(); });
+    this.chain = this.chain.then(() => {
+      if (this.crosstalk) return this.#releaseCrosstalk();
+      if (this.paused && !this.draft) this.#unpause();
+    });
     return this.chain;
+  }
+
+  // ---- crosstalk ----
+  // A voice over the dispatcher that says nothing to the radio (no interrupt
+  // word, no command, no end phrase, nothing from the report on the air, no
+  // crew member or ship named) may be a passer-by loud enough to pass the
+  // speech worker's near-field gate. Playback pauses and the words are held,
+  // not cut into the report or kept as an order. If the operator goes on
+  // talking, what they say next decides; if it goes quiet, the burst is
+  // dropped and the report carries on where it paused.
+  #offTopic(text) {
+    const p = parse(text, this.pack);
+    if (p.intent || p.ended) return false;
+    const norm = normalize(text, this.pack);
+    if (!norm) return false;
+    if (BARGE_IN.some((c) => norm === c || norm.startsWith(`${c} `))) return false;
+    const words = norm.split(' ');
+    const names = [
+      ...this.store.open.map((t) => t.callsign), ...this.store.crew.map((c) => c.name),
+      ...this.projects().flatMap((x) => [x.name, x.spoken ?? '']),
+    ].flatMap((n) => normalize(String(n), this.pack).split(' ')).filter((w) => w.length >= 3);
+    if (words.some((w) => names.includes(w))) return false;
+    const item = this.current && this.store.queue.find((i) => i.id === this.current.id);
+    const said = [...this.lines.slice(-4).map((l) => l.text), item?.brief.headline, item?.brief.ask, ...(item?.brief.details ?? [])]
+      .filter(Boolean).join(' ');
+    const topic = new Set(normalize(said, this.pack).split(' ').filter((w) => w.length >= 4 && !STOPWORDS.has(w)));
+    return !words.some((w) => w.length >= 4 && !STOPWORDS.has(w) && topic.has(w));
+  }
+
+  #holdCrosstalk(text) {
+    if (!this.paused) {
+      this.paused = this.#cutPoint() ?? { line: null, at: 0 };
+      this.out({ type: 'pause' });
+    }
+    this.crosstalk = text;
+    this.heard = { ...this.heard, crosstalk: true };
+    this.#armCrosstalk();
+  }
+
+  #armCrosstalk() {
+    clearTimeout(this.crosstalkTimer);
+    this.crosstalkTimer = null;
+    if (!this.crosstalk || this.userTalking) return;
+    this.crosstalkTimer = setTimeout(() => {
+      this.crosstalkTimer = null;
+      this.chain = this.chain.then(() => this.#releaseCrosstalk()).then(() => this.emitState());
+    }, this.config.crosstalkMs ?? CROSSTALK_MS);
+    this.crosstalkTimer.unref?.();
+  }
+
+  // Forget the held burst; playback picks up where it paused.
+  #releaseCrosstalk() {
+    clearTimeout(this.crosstalkTimer);
+    this.crosstalkTimer = null;
+    if (!this.crosstalk) return;
+    this.crosstalk = null;
+    if (!this.draft) this.#unpause();
+  }
+
+  // The held burst turned out to come before the operator cutting in: drop it, keep the pause.
+  #clearCrosstalk() {
+    clearTimeout(this.crosstalkTimer);
+    this.crosstalkTimer = null;
+    this.crosstalk = null;
   }
 
   #unpause() {
@@ -192,6 +273,7 @@ export class Radio {
   // The recogniser hears the operator start or stop talking.
   setUserTalking(on) {
     this.userTalking = on;
+    this.#armCrosstalk();
     if (!on) this.#releaseNotice();
   }
 
@@ -264,6 +346,7 @@ export class Radio {
         'firstmate.routing.intent': this.heard?.intent ?? 'none',
         'firstmate.routing.ended': Boolean(this.heard?.ended),
         'firstmate.routing.interrupt': Boolean(this.heard?.interrupt),
+        'firstmate.radio.crosstalk': Boolean(this.heard?.crosstalk),
         'firstmate.radio.mode_after': this.mode,
         'firstmate.radio.drafting_after': Boolean(this.draft),
       });
@@ -297,6 +380,7 @@ export class Radio {
     const join = Boolean(this.draft); // continues a transmission already under way
     const rest = this.#interruptRest(text);
     if (rest !== null) {
+      this.#clearCrosstalk();
       this.heard = { interrupt: true };
       this.out({ type: 'heard', text, join });
       this.#interrupt(!rest);
@@ -305,11 +389,15 @@ export class Radio {
     } else if (voice && (this.paused || overlapped || this.speaking())) {
       // Its own voice coming back through the mic: carry on as if nothing happened.
       if (this.#isEcho(text)) {
-        if (!this.draft) this.#unpause();
+        this.heard = { echo: true };
+        if (!this.draft && !this.crosstalk) this.#unpause();
         return;
       }
+      // Words that say nothing to the radio: hold them, keep the report paused.
+      if (voice && !this.draft && this.#offTopic(text)) return this.#holdCrosstalk(text);
       // The operator is talking: their words win. Playback stops here and the
       // interrupted report picks up once they have said their piece.
+      this.#clearCrosstalk();
       this.out({ type: 'heard', text, join });
       this.#interrupt(false);
     } else {
@@ -360,6 +448,7 @@ export class Radio {
   // router call that never answers) is exactly what it is for.
   reset() {
     this.epoch += 1;
+    this.#clearCrosstalk();
     this.chain = Promise.resolve();
     this.draft = null;
     this.pending = null;
@@ -701,7 +790,10 @@ export class Radio {
       const clear = this.mode === 'idle' && !this.draft && !this.held;
       if (clear) {
         this.tone('traffic');
-        if (this.store.queue.length === 1) this.say(this.#t(item.kind === 'approval' ? 'needsApproval' : 'ready', { callsign: this.#callsign(item) }));
+        // Announce the report at the head of the backlog. Several jobs can
+        // finish in the same moment and all be queued before the first notice
+        // runs; the first of them is still announced, the rest wait.
+        if (this.store.queue[0]?.id === item.id) this.say(this.#t(item.kind === 'approval' ? 'needsApproval' : 'ready', { callsign: this.#callsign(item) }));
       }
       this.emitState();
     });

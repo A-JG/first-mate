@@ -4,7 +4,7 @@
   "courtesy": ["over", "matey", "captain"],
   "commands": {
     "yes": ["aye aye", "aye", "affirmative"],
-    "no": ["walk the plank", "belay that", "belay", "negative"],
+    "no": ["walk the plank", "belay that", "belay", "scratch that", "negative"],
     "next": ["parley", "weigh anchor"],
     "more": ["more grog"],
     "repeat": ["parrot"],
@@ -59,6 +59,15 @@
     "fire de cannons": "fire the cannons",
     "fired the cannons": "fire the cannons",
     "fire the canyons": "fire the cannons",
+    "de cannons": "the cannons",
+    "da cannons": "the cannons",
+    "capn": "captain",
+    "cap n": "captain",
+    "mo grog": "more grog",
+    "moe grog": "more grog",
+    "par lay": "parley",
+    "belay dat": "belay that",
+    "walk de plank": "walk the plank",
     "fire the cannons fire the cannons": "fire the cannons"
   },
   "voice": {
