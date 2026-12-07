@@ -339,10 +339,26 @@ const named = (x) => NAMES.includes(x.replace(/\+?=.*/s, ''));
 // An argument matching one listed: the same, or with its value joined on.
 const matches = (arg, x) => arg === x || arg.startsWith(`${x}=`) || (/^-[A-Za-z]$/.test(x) && arg.startsWith(x));
 
+// Fix round 14: a long option as GNU getopt_long reads it, from a table's
+// long names: the name itself, else the one listed name it is the start of;
+// null for none, and for an ambiguous start ("--log-i" for script's
+// "--log-in" and "--log-io"), which the program refuses. Only for the risk
+// words; the plain grammar takes an option spelled in full.
+export function longOption(name, longs) {
+  if (!name) return null;
+  if (longs.includes(name)) return name;
+  const starts = [...new Set(longs.filter((l) => l.startsWith(name)))];
+  return starts.length === 1 ? starts[0] : null;
+}
+// Every long name a table lists.
+export const longNames = (spec = {}) => [...(spec.long ?? []), ...(spec.longFlags ?? []), ...(spec.longOptional ?? [])];
+
 // Where the program a wrapper runs starts; the code it was handed as a
 // string, if any (su -c, flock -c, script -c), and the index after it; and
-// why the words are outside the table, if they are (`unknown`).
-export function wrapped(base, w, i, spec = WRAPPERS[base]) {
+// why the words are outside the table, if they are (`unknown`). `loose`
+// (the risk words only, fix round 14): a long option is read by its unique
+// start, as GNU does ("su --com CODE", "env --sp CODE").
+export function wrapped(base, w, i, spec = WRAPPERS[base], { loose = false } = {}) {
   let k = i;
   let code = null;
   let rest = w.length; // the words after the code string
@@ -395,13 +411,14 @@ export function wrapped(base, w, i, spec = WRAPPERS[base]) {
       continue;
     }
     if (!ended && /^--./.test(x)) {
-      const long = x.slice(2).replace(/=.*/, '');
+      const typed = x.slice(2).replace(/=.*/, '');
+      const long = loose ? (longOption(typed, longNames(spec)) ?? typed) : typed;
       const optional = spec.longOptional?.includes(long);
       if (!takesLong(long) && !spec.longFlags?.includes(long) && !optional) unknown = unknown ?? `\`${base} --${long}\``;
       if (spec.longFlags?.includes(long) && x.includes('=')) unknown = unknown ?? `\`${base} --${long}=\``;
       const next = !x.includes('=') && takesLong(long);
       if (next && k + 1 >= w.length) unknown = unknown ?? `\`${base} ${x}\` with no value`;
-      if (spec.code && CODE_LONG.test(x)) { code = next ? (w[k + 1] ?? '') : x.slice(x.indexOf('=') + 1); rest = next ? k + 2 : k + 1; }
+      if (spec.code && CODE_LONG.test(`--${long}`)) { code = next ? (w[k + 1] ?? '') : x.slice(x.indexOf('=') + 1); rest = next ? k + 2 : k + 1; }
       k += next ? 2 : 1;
       continue;
     }
@@ -738,7 +755,7 @@ export function readOptions(base, args, { loose = false } = {}) {
       let name = m[1];
       if (!longs.includes(name)) {
         const starts = longs.filter((l) => l.startsWith(name));
-        if (loose && starts.length === 1) name = starts[0];
+        if (loose && longOption(name, longs)) name = longOption(name, longs);
         else { said(x, starts.length ? 'an abbreviation the plain grammar does not take' : 'an option its table does not list'); continue; }
       }
       if (spec.longFlags.includes(name)) {

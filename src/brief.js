@@ -2,7 +2,7 @@
 import { basename, join } from 'node:path';
 import { readdirSync, readFileSync } from 'node:fs';
 import { scrub } from './prowords.js';
-import { WRAPPERS, wrapped, check, hereTag, readOptions } from './plain.js';
+import { WRAPPERS, wrapped, check, hereTag, readOptions, longOption, longNames, PROGRAMS } from './plain.js';
 
 // When no pack is given, an agent's claim is cleaned of the radio words of
 // every bundled pack, so it is safe whichever one the dispatcher speaks.
@@ -476,17 +476,19 @@ const requote = (words) => words.map((x) => (/^[A-Za-z0-9_@%+=:,./~-]+$/.test(x)
 // Fix round 13 (H4 r9 Note A): option values that name a file written, read
 // for the risk words only. `short`: letters that take the file (joined on,
 // at the end of a cluster, "-ao/etc/x", or the next word); `long`: names
-// that take it ("--output=/x", "--output /x"). Over-reads on purpose (a
+// that take it ("--output=/x", "--output /x"); `longs`: every long name of
+// the program's table, so a unique start is read as GNU reads it ("--out=/x",
+// fix round 14) and an ambiguous one is not. Over-reads on purpose (a
 // letter inside another option's value may be taken as one): a false write
 // warning is the safe direction.
-function optionValues(words, short = '', long = []) {
+function optionValues(words, short = '', long = [], longs = long) {
   const out = [];
   for (let k = 0; k < words.length; k++) {
     const x = words[k];
     if (x === '--') break;
     if (x.startsWith('--')) {
-      const [name, ...rest] = x.slice(2).split('=');
-      if (!long.includes(name)) continue;
+      const [typed, ...rest] = x.slice(2).split('=');
+      if (!long.includes(longOption(typed, longs))) continue;
       const v = rest.length ? rest.join('=') : words[k + 1];
       if (!rest.length) k++;
       if (v) out.push(v);
@@ -508,16 +510,22 @@ function optionValues(words, short = '', long = []) {
 // program it runs); every word of `script`, whose first plain word is the
 // file it writes the typescript to.
 function wrapperWrites(base, words) {
-  if (base === 'time') return optionValues(words, 'o', ['output']);
+  const longs = longNames(READ_WRAPPERS[base]);
+  if (base === 'time') return optionValues(words, 'o', ['output'], longs);
   // sudo -e / --edit FILE…: every file named after the options is written.
   if (base === 'sudo') {
     const out = [];
     let edit = false;
     for (let k = 0; k < words.length; k++) {
       const x = words[k];
-      if (x === '--edit') { edit = true; continue; }
       if (x === '--') { if (edit) out.push(...words.slice(k + 1)); break; }
-      if (/^--/.test(x)) { if (!x.includes('=') && /^--(?:user|group|close-from|chdir|host|prompt|role|type|other-user|command-timeout)$/.test(x)) k++; continue; }
+      if (/^--/.test(x)) {
+        // "--ed" is "--edit", as GNU reads it (fix round 14).
+        const n = longOption(x.slice(2).replace(/=.*/s, ''), longs);
+        if (n === 'edit') edit = true;
+        else if (!x.includes('=') && READ_WRAPPERS.sudo.long.includes(n)) k++;
+        continue;
+      }
       const m = /^-([A-Za-z]+)$/.exec(x);
       if (m) {
         if (m[1].includes('e')) edit = true;
@@ -530,12 +538,12 @@ function wrapperWrites(base, words) {
     return out;
   }
   if (base !== 'script') return [];
-  const out = optionValues(words, 'OITB', ['log-out', 'log-in', 'log-timing', 'log-io']);
+  const out = optionValues(words, 'OITB', ['log-out', 'log-in', 'log-timing', 'log-io'], longs);
   for (let k = 0; k < words.length; k++) {
     const x = words[k];
     if (x === '--') { if (words[k + 1]) out.push(words[k + 1]); break; }
-    if (/^--(?:echo|log-in|log-out|log-timing|log-io|command)$/.test(x)) { k++; continue; }
-    if (x.startsWith('--')) continue;
+    // A long option with a value takes the next word ("--com CODE" too).
+    if (x.startsWith('--')) { if (!x.includes('=') && READ_WRAPPERS.script.long.includes(longOption(x.slice(2), longs))) k++; continue; }
     if (/^-[A-Za-z]/.test(x)) {
       // A value-taking letter last in its cluster takes the next word.
       const letters = /^-([A-Za-z]*)/.exec(x)[1];
@@ -659,12 +667,12 @@ function analyze(command, depth = 0, { salvage = false, gate = false, loose = fa
         if (ESCAPED.test(r[i])) reasons.add('opaque');
         if (AS_ROOT.has(base)) risks.push('runs as root');
         add(ESCAPED.test(r[i]) ? null : base, 'wrapper');
-        const { at, code, rest, unknown } = wrapped(base, w, i + 1, READ_WRAPPERS[base]);
+        const { at, code, rest, unknown } = wrapped(base, w, i + 1, READ_WRAPPERS[base], { loose });
         // (/dev/null is no write, as for a redirect.)
         writeTo.push(...wrapperWrites(base, ['script', 'sudo'].includes(base) ? w.slice(i + 1) : w.slice(i + 1, at)).filter((x) => x !== '/dev/null'));
         // su / runuser -s PROGRAM (also joined, "-ls/tmp/x"): the program run
         // as the shell is not said, so it is code hidden inside it.
-        if ((base === 'su' || base === 'runuser') && optionValues(w.slice(i + 1), 's', ['shell']).length) reasons.add('inline');
+        if ((base === 'su' || base === 'runuser') && optionValues(w.slice(i + 1), 's', ['shell'], longNames(READ_WRAPPERS[base])).length) reasons.add('inline');
         if (!WRAPPERS[base]) reasons.add('outside');
         if (unknown) reasons.add('outside'); // an option the table does not know
         if (code != null) readCode(loose ? [code, ...w.slice(rest)].join(' ') : code);
@@ -738,8 +746,9 @@ function analyze(command, depth = 0, { salvage = false, gate = false, loose = fa
       const has = (...names) => read.opts.some((x) => names.includes(x.name));
       if (base === 'git' && read.sub === 'reset' && has('--hard', '--merge', '--keep')) risks.push('throws away uncommitted work');
       // --mirror is not in push's table (it stays outside the grammar), so it
-      // is looked for in the words, abbreviated as git takes it ("--mirr").
-      const mirror = args.some((x) => x.length >= 4 && x.startsWith('--mi') && '--mirror'.startsWith(x));
+      // is looked for in the words, by any start git takes as it alone among
+      // push's long options ("--mirr", "--m"; fix round 14).
+      const mirror = base === 'git' && read.sub === 'push' && args.some((x) => x.startsWith('--') && longOption(x.slice(2).replace(/=.*/s, ''), [...longNames(PROGRAMS.git.subcommands.push), 'mirror']) === 'mirror');
       if (base === 'git' && read.sub === 'push' && (mirror || has('-f', '--force', '--force-with-lease', '-d', '--delete') || read.operands.some((x) => x.startsWith('+') || x.startsWith(':')))) risks.push('force-pushes');
       if (['terraform', 'tofu'].includes(base) && (read.sub === 'destroy' || has('-destroy'))) risks.push('deletes cluster or cloud resources');
       if (base === 'find' && has('-delete')) risks.push('deletes files');
@@ -885,9 +894,10 @@ function ansiC(text) {
 }
 
 // Which risks are said first when only three are: harm to the machine, the
-// home or the history first; a write to an ordinary file next; that code is
-// hidden or the environment changed last.
-const riskRank = (x) => (/^(runs code hidden|changes its environment)/.test(x) ? 2 : /^writes to `/.test(x) ? 1 : 0);
+// home or the history first, a changed environment ("LD_PRELOAD=…", fix
+// round 14) last among it, since any variable set counts; a write to an
+// ordinary file next; that code is hidden last.
+const riskRank = (x) => (/^runs code hidden/.test(x) ? 2 : /^writes to `/.test(x) ? 1 : /^changes its environment/.test(x) ? 0.5 : 0);
 
 const COMPOUND = ['substitution', 'redirect', 'unbalanced', 'outside', 'control', 'wrapper', 'eval', 'inline', 'environment', 'opaque', 'heredoc', 'herestring', 'bare'];
 
