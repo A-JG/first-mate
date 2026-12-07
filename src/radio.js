@@ -15,6 +15,7 @@
 // on) and the interrupted report picks up again afterwards.
 import { parse, address, leading, normalize } from './prowords.js';
 import { LINES } from './lines.js';
+import { withSpan, captureContent } from './trace.js';
 
 // Lines heavy with numbers or technical names are read more slowly.
 export const isDense = (rich) => /\d/.test(rich) || (rich.match(/`[^`]+`/g) ?? []).length >= 2 || rich.split(/\s+/).length > 24;
@@ -73,6 +74,7 @@ export class Radio {
     this.heldNotice = null; // an announcement waiting for a gap in the conversation
     this.paused = null; // { line, at }: playback paused because the operator started talking
     this.epoch = 0; // bumped by reset(); utterances queued before it are dropped
+    this.heard = null; // how the last utterance parsed: { intent, ended, interrupt }, for traces and evals
   }
 
   // ---- vocabulary ----
@@ -239,10 +241,53 @@ export class Radio {
   hear(text, opts = {}) {
     const epoch = this.epoch;
     this.chain = this.chain
-      .then(() => (epoch === this.epoch ? this.#hear(String(text ?? '').trim(), opts) : undefined))
+      .then(() => (epoch === this.epoch ? this.#tracedHear(String(text ?? '').trim(), opts) : undefined))
       .catch((e) => { this.say(this.#t('error')); console.error(e); })
       .then(() => this.emitState());
     return this.chain;
+  }
+
+  // One span per utterance (firstmate.radio.hear); a router call it makes is
+  // its child span.
+  #tracedHear(text, opts) {
+    const attrs = {
+      'firstmate.radio.mode': this.mode,
+      'firstmate.radio.drafting': Boolean(this.draft),
+      'firstmate.utterance.chars': text.length,
+      'firstmate.utterance.voice': Boolean(opts.voice),
+      ...(captureContent() ? { 'firstmate.utterance.text': text } : {}),
+    };
+    return withSpan('firstmate.radio.hear', attrs, async (span) => {
+      this.heard = null;
+      await this.#hear(text, opts);
+      span.setAttributes({
+        'firstmate.routing.intent': this.heard?.intent ?? 'none',
+        'firstmate.routing.ended': Boolean(this.heard?.ended),
+        'firstmate.routing.interrupt': Boolean(this.heard?.interrupt),
+        'firstmate.radio.mode_after': this.mode,
+        'firstmate.radio.drafting_after': Boolean(this.draft),
+      });
+    });
+  }
+
+  // "avast" at the start of an utterance: what follows it, or null. A misheard
+  // form ("a vast", "uh vast") only counts while the dispatcher is speaking; in
+  // dictation, "A vast number of tests fail" is just words.
+  #interruptRest(text) {
+    const phrases = this.pack.commands.interrupt;
+    const rest = leading(text, phrases, this.pack);
+    if (rest === null || this.paused || this.speaking()) return rest;
+    return leading(text, phrases, { ...this.pack, mishearings: {} });
+  }
+
+  // A gust can split the end phrase across two utterances ("fire the" /
+  // "cannons"). If `text` is only the tail of an end phrase and the last chunk
+  // of the draft holds the rest, returns that chunk without it; else null.
+  #splitEnd(text) {
+    const tail = normalize(text, this.pack);
+    if (!tail || !this.pack.terminators.some((t) => t !== tail && t.endsWith(` ${tail}`))) return null;
+    const j = parse(`${this.draft.at(-1)} ${text}`, this.pack);
+    return j.ended ? j.body : null;
   }
 
   // `overlapped`: the utterance began or ran while the dispatcher was speaking.
@@ -250,8 +295,9 @@ export class Radio {
     if (!text) return;
 
     const join = Boolean(this.draft); // continues a transmission already under way
-    const rest = leading(text, this.pack.commands.interrupt, this.pack);
+    const rest = this.#interruptRest(text);
     if (rest !== null) {
+      this.heard = { interrupt: true };
       this.out({ type: 'heard', text, join });
       this.#interrupt(!rest);
       if (!rest) return;
@@ -271,6 +317,7 @@ export class Radio {
     }
 
     const p = parse(text, this.pack);
+    this.heard = { ...this.heard, intent: p.intent, ended: p.ended };
 
     // The item on the air can vanish underneath us (an approval whose agent
     // turn ended). Do not let a stale "yes" land on something else.
@@ -288,7 +335,14 @@ export class Radio {
         this.tone('cancel');
         return this.say(this.#t('scratched'));
       }
-      if (!p.ended) { this.draft.push(text); return; }
+      if (!p.ended) {
+        const rest = this.#splitEnd(text);
+        if (rest === null) { this.draft.push(text); return; }
+        this.heard.ended = true;
+        const full = [...this.draft.slice(0, -1), rest].filter(Boolean).join(' ');
+        this.draft = null;
+        return full ? this.#transmission(full) : this.say(this.#t('nothingReceived'));
+      }
       const full = [...this.draft, p.body].filter(Boolean).join(' ');
       this.draft = null;
       return this.#transmission(full);

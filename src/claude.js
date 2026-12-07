@@ -49,7 +49,9 @@ function run(bin, args, { cwd, input, env, onLine, signal } = {}) {
 }
 
 // One-shot structured answer from a small model. No tools, no session saved.
-export async function askJson({ bin = 'claude', model = 'haiku', system, prompt, schema, cwd }) {
+// `meta`, if given, is filled with what the CLI reports about the call
+// (token usage and the model that answered), for tracing.
+export async function askJson({ bin = 'claude', model = 'haiku', system, prompt, schema, cwd, meta }) {
   const args = [
     '-p',
     '--model', model,
@@ -66,6 +68,10 @@ export async function askJson({ bin = 'claude', model = 'haiku', system, prompt,
   try { parsed = JSON.parse(out); } catch { /* fall through */ }
   if (!parsed) throw new Error(`claude exited ${code}: ${(err || out).slice(0, 300)}`);
   const result = Array.isArray(parsed) ? parsed.find((m) => m.type === 'result') : parsed;
+  if (meta && result) {
+    meta.usage = result.usage ?? null;
+    meta.model = Object.keys(result.modelUsage ?? {})[0] ?? null;
+  }
   if (!result?.structured_output) {
     throw new Error(`no structured output: ${String(result?.result ?? err).slice(0, 300)}`);
   }

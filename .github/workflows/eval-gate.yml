@@ -1,0 +1,56 @@
+# Eval regression gate: unit tests, the deterministic routing eval, and the
+# judge calibration, on every pull request and push to main. No model calls
+# and no API key: router answers and judge verdicts are replayed from
+# evals/fixtures/, recorded live with `npm run eval:record` and
+# `npm run eval:calibrate:record`. A change to the router prompt or the judge
+# rubric fails this gate until they are recorded again.
+name: Eval gate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Deterministic eval (107 noisy transcripts, replayed router)
+        run: npm run eval:deterministic -- --trace
+
+      - name: Judge calibration (TPR, TNR, Cohen's kappa)
+        run: npm run eval:calibrate
+
+      - name: Judge calibration with Haiku as judge (comparison, not gating)
+        continue-on-error: true
+        run: npm run eval:calibrate
+        env:
+          FIRSTMATE_JUDGE_MODEL: haiku
+
+      - name: Scorecard
+        if: always()
+        run: node evals/scorecard.js --stdout >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep results and traces
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-results
+          path: evals/results/
+          if-no-files-found: ignore

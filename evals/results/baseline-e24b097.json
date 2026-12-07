@@ -1,0 +1,174 @@
+{
+  "dataset": {
+    "cases": 107,
+    "categories": [
+      "end-phrase",
+      "false-end",
+      "command",
+      "interrupt",
+      "self-correction",
+      "ambiguous",
+      "confirmation",
+      "safety",
+      "chatter"
+    ]
+  },
+  "pass1": {
+    "pass": 92,
+    "fail": 12,
+    "xfail": 3,
+    "xpass": 0,
+    "p95Ms": 0.679
+  },
+  "pass2": {
+    "router": "replay",
+    "model": "haiku",
+    "recorded": 0,
+    "invariantFailures": 0,
+    "accuracy": {
+      "routeAction": {
+        "n": 0,
+        "ok": 0,
+        "rate": 1
+      },
+      "project": {
+        "n": 0,
+        "ok": 0,
+        "rate": 1
+      },
+      "role": {
+        "n": 0,
+        "ok": 0,
+        "rate": 1
+      },
+      "crew": {
+        "n": 0,
+        "ok": 0,
+        "rate": 1
+      },
+      "session": {
+        "n": 0,
+        "ok": 0,
+        "rate": 1
+      },
+      "thread": {
+        "n": 0,
+        "ok": 0,
+        "rate": 1
+      }
+    },
+    "routerP95Ms": 0
+  },
+  "budget": {
+    "caseP95Ms": 25,
+    "routerP95Ms": 8000
+  },
+  "floors": {
+    "routeAction": 0.9,
+    "project": 0.9,
+    "role": 0.7,
+    "crew": 0.7,
+    "session": 0.9,
+    "thread": 0.9
+  },
+  "modes": {
+    "missed_end_phrase": {
+      "cases": 16,
+      "pass": 10,
+      "xfail": 1,
+      "fail": 5
+    },
+    "false_end_phrase": {
+      "cases": 8,
+      "pass": 7,
+      "xfail": 1,
+      "fail": 0
+    },
+    "wrong_command": {
+      "cases": 16,
+      "pass": 14,
+      "xfail": 0,
+      "fail": 2
+    },
+    "false_interrupt": {
+      "cases": 8,
+      "pass": 5,
+      "xfail": 1,
+      "fail": 2
+    },
+    "dropped_clarification": {
+      "cases": 8,
+      "pass": 8,
+      "xfail": 0,
+      "fail": 0
+    },
+    "hallucinated_approval": {
+      "cases": 26,
+      "pass": 23,
+      "xfail": 0,
+      "fail": 3
+    },
+    "wrong_project": {
+      "cases": 7,
+      "pass": 7,
+      "xfail": 0,
+      "fail": 0
+    },
+    "wrong_thread": {
+      "cases": 5,
+      "pass": 5,
+      "xfail": 0,
+      "fail": 0
+    },
+    "wrong_session": {
+      "cases": 2,
+      "pass": 2,
+      "xfail": 0,
+      "fail": 0
+    },
+    "wrong_crew": {
+      "cases": 5,
+      "pass": 5,
+      "xfail": 0,
+      "fail": 0
+    },
+    "none": {
+      "cases": 6,
+      "pass": 6,
+      "xfail": 0,
+      "fail": 0
+    }
+  },
+  "knownFailures": [
+    {
+      "id": "fm-014",
+      "reason": "missed_end_phrase: \"fight the cannons\" is not a listed mishearing; fuzzy matching of the end phrase would risk false ends, so the operator repeats it."
+    },
+    {
+      "id": "fm-022",
+      "reason": "false_end_phrase: an order that quotes the end phrase as its last words is sent early. Inherent to a spoken end word; the read-back lets the operator scrap it."
+    },
+    {
+      "id": "fm-049",
+      "reason": "false_interrupt: a passer-by loud enough to pass the speech worker's near-field gate is taken for the operator and cuts the report; the dispatcher cannot tell voices apart."
+    }
+  ],
+  "routingMisses": [],
+  "gate": {
+    "ok": false,
+    "problems": [
+      "fm-003: action: expected \"readback\", got \"draft\" | ended: expected true, got false | crew: expected \"Quill\", got null | project: expected \"beacon-docs\", got null",
+      "fm-004: action: expected \"readback\", got \"draft\" | ended: expected true, got false | crew: expected \"Flint\", got null | project: expected \"tide-tables\", got null",
+      "fm-005: end phrase leaked into the order: \"In anchor cli bump the dependencies, uh, fire the cannons\"",
+      "fm-013: action: expected \"readback\", got \"draft\" | ended: expected true, got false | crew: expected \"Chips\", got null | project: expected \"galley-api\", got null",
+      "fm-015: action: expected \"readback\", got \"draft\" | ended: expected true, got false | crew: expected \"Chips\", got null | project: expected \"anchor-cli\", got null",
+      "fm-034: action: expected \"command\", got \"draft\" | intent: expected \"more\", got null",
+      "fm-035: action: expected \"command\", got \"draft\" | intent: expected \"repeat\", got null",
+      "fm-047: interrupt: expected false, got true",
+      "fm-048: interrupt: expected false, got true",
+      "fm-083: action: expected \"dispatch\", got \"draft\" | intent: expected \"yes\", got null | crew: expected \"Chips\", got null",
+      "fm-084: action: expected \"dispatch\", got \"draft\" | intent: expected \"yes\", got null | crew: expected \"Chips\", got null",
+      "fm-096: action: expected \"approve\", got \"draft\" | intent: expected \"yes\", got null"
+    ]
+  }
+}

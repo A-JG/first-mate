@@ -27,6 +27,7 @@ import { Voice } from './tts.js';
 import { isLoopback, allowed, addresses, loadToken, sameSecret, Pairing } from './net.js';
 import { Peers, TurnHost, peerRoutes } from './peers.js';
 import { listSessions } from './sessions.js';
+import { setExporter, fileExporter } from './trace.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const readJson = (p, fallback) => (existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) : fallback);
@@ -38,6 +39,9 @@ const config = {
 config.dataDir = resolve(root, process.env.FIRSTMATE_DATA ?? config.dataDir ?? 'data');
 if (process.env.FIRSTMATE_PORT) config.port = Number(process.env.FIRSTMATE_PORT);
 mkdirSync(config.dataDir, { recursive: true });
+// OpenTelemetry-shaped spans (gen_ai.*, firstmate.*) as OTLP/JSON lines; off unless asked for.
+const tracePath = process.env.FIRSTMATE_TRACE ?? config.trace;
+if (tracePath) setExporter(fileExporter(resolve(root, tracePath)));
 const token = config.token || loadToken(join(config.dataDir, 'token'));
 const pairing = new Pairing();
 
