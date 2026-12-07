@@ -12,3 +12,4 @@ auditions/
 __pycache__/
 evals/results/*
 !evals/results/baseline-e24b097.json
+!evals/results/calibration-history.json

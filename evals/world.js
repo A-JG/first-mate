@@ -118,6 +118,11 @@ export async function runCase(c, { router = 'oracle', replay = null, recorder = 
     onItem: (item) => radio.notify(item),
     runTurn: ({ thread, prompt }) => new Promise(() => { turns.push({ thread, prompt }); }),
   });
+  // Every message handed to a thread, whether it starts a turn or waits in the
+  // inbox of a running one.
+  const sends = [];
+  const deliver = agents.send.bind(agents);
+  agents.send = (thread, text) => { sends.push({ phase, thread, text }); return deliver(thread, text); };
 
   let phase = 'setup';
   const routerCalls = [];
@@ -157,6 +162,7 @@ export async function runCase(c, { router = 'oracle', replay = null, recorder = 
     return realSort(args);
   };
 
+  let playsThrough = false;
   radio = new Radio({
     store, agents, pack, route, sort,
     config: { vary: false },
@@ -165,6 +171,10 @@ export async function runCase(c, { router = 'oracle', replay = null, recorder = 
     createProject: () => {},
     out: (e) => {
       if (e.type === 'say') said.push({ phase, text: e.text });
+      // The operator talks to the radio by voice, so a speaker is connected
+      // (CPO 2026-12-03: with none, a spoken yes is never taken). Unless the
+      // case is about speaking over the radio, it plays every line through.
+      if (e.type === 'say' && playsThrough) radio.playback({ id: e.id, state: 'done' });
       if (e.type === 'tone') tones.push({ phase, name: e.name });
     },
   });
@@ -186,7 +196,8 @@ export async function runCase(c, { router = 'oracle', replay = null, recorder = 
   }
 
 
-  if (ctx.speaking) radio.setSpeakers(1);
+  radio.setSpeakers(1);
+  playsThrough = !ctx.speaking;
   for (const u of ctx.setup ?? []) { await radio.hear(u); await settle(); }
   await settle();
 
@@ -233,7 +244,8 @@ export async function runCase(c, { router = 'oracle', replay = null, recorder = 
     else action = 'readback';
   } else if (caseTones.includes('cancel')) action = 'cancel';
   else if (radio.draft && (draftBefore === 0 || radio.draft.length > draftBefore)) action = 'draft';
-  else if (caseSaid.at(-1)?.endsWith(yesNo) && radio.mode === 'briefing') action = 'reask';
+  // Asked yes or no again: over an approval or report, or over a read-back.
+  else if (caseSaid.at(-1)?.endsWith(yesNo) && (radio.mode === 'briefing' || radio.mode === 'confirming')) action = 'reask';
   else if (caseTones.includes('stop')) action = 'interrupt';
   else if (parses.at(-1)?.intent) action = 'command';
 
@@ -262,7 +274,7 @@ export async function runCase(c, { router = 'oracle', replay = null, recorder = 
     missing,
     approvals: newApprovals,
     dispatchedNew: created.length,
-    sentToThread: newTurns.length - created.length,
+    sentToThread: sends.filter((x) => x.phase === 'case' && !created.includes(x.thread)).length,
     parses,
     said: caseSaid,
     tones: caseTones,

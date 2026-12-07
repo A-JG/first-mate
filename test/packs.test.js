@@ -136,10 +136,13 @@ test('pirate: a full exchange in pirate speak', async () => {
   await settle();
   assert.equal(last(), 'Flint awaits yer word.');
   await hear('parley');
-  assert.equal(last(), 'Flint, bird log. Asks leave to run a command. Publish the package. Aye aye, or walk the plank?');
+  assert.equal(last(), "Flint, bird log. Asks leave to run a command I can't read in full. The agent says: Publish the package. Say more grog for all of it. Aye aye, or walk the plank?");
   await hear('Belay that, do not publish anything. Over and out.');
-  assert.deepEqual(await ask, { allow: false, message: 'do not publish anything.' });
-  assert.equal(last(), 'Flint is denied, with yer orders.');
+  // Denied at once; the words with it are read back and wait for a yes (R15).
+  assert.deepEqual(await ask, { allow: false, message: undefined });
+  assert.equal(last(), 'Flint is denied. For Flint: do not publish anything. Aye aye, or walk the plank?');
+  await hear('walk the plank');
+  assert.equal(last(), 'Overboard it goes.');
 
   await hear('Set sail, in harbor fix the', 'belay that');
   assert.equal(last(), 'Overboard it goes.');

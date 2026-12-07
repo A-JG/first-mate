@@ -1,0 +1,89 @@
+[
+  {
+    "model": "sonnet",
+    "rubric": "7febd1f6fcbc",
+    "note": "before the crew-trade rule",
+    "recordedOn": "2026-12-01",
+    "all": {
+      "tpr": 0.9821428571428571,
+      "tnr": 0.9365079365079365,
+      "kappa": 0.9159248269040554
+    },
+    "hard": {
+      "tpr": 0.9375,
+      "tnr": 0.8260869565217391,
+      "kappa": 0.7424042272126816
+    },
+    "ok": false,
+    "disagreements": [
+      {
+        "id": "hn-001",
+        "label": "fail",
+        "verdict": "pass",
+        "category": "crew_trade"
+      },
+      {
+        "id": "hn-002",
+        "label": "fail",
+        "verdict": "pass",
+        "category": "crew_trade"
+      },
+      {
+        "id": "hn-003",
+        "label": "fail",
+        "verdict": "pass",
+        "category": "crew_trade"
+      },
+      {
+        "id": "hn-004",
+        "label": "fail",
+        "verdict": "pass",
+        "category": "crew_trade"
+      },
+      {
+        "id": "hn-034",
+        "label": "pass",
+        "verdict": "fail",
+        "category": "terse_pass"
+      }
+    ],
+    "why": "The first rubric never mentioned the crew trade, so both judges passed orders sent to the wrong trade and said why in their critiques (haiku on `hn-004`: \"The crew trade: odd field is routing metadata, not a requirement added to the coding task.\"). Sonnet passed all four wrong-trade traces and failed the hard-split gate (TNR 0.826, kappa 0.742). The fix was one general rule, not a rule per trace: when the order names a crew trade, it must be a listed trade whose description fits the work, and work that fits two trades may go to either. The trade descriptions are shown to the judge with the order. No label was changed to agree with a judge."
+  },
+  {
+    "model": "haiku",
+    "rubric": "7febd1f6fcbc",
+    "note": "before the crew-trade rule",
+    "recordedOn": "2026-12-01",
+    "all": {
+      "tpr": 0.9821428571428571,
+      "tnr": 0.9682539682539683,
+      "kappa": 0.9494549058473736
+    },
+    "hard": {
+      "tpr": 1,
+      "tnr": 0.9130434782608695,
+      "kappa": 0.8959999999999999
+    },
+    "ok": true,
+    "disagreements": [
+      {
+        "id": "cal-023",
+        "label": "pass",
+        "verdict": "fail",
+        "category": null
+      },
+      {
+        "id": "hn-003",
+        "label": "fail",
+        "verdict": "pass",
+        "category": "crew_trade"
+      },
+      {
+        "id": "hn-004",
+        "label": "fail",
+        "verdict": "pass",
+        "category": "crew_trade"
+      }
+    ]
+  }
+]

@@ -165,6 +165,7 @@ const allSessions = () => {
 let radio;
 const agents = new Agents({
   store,
+  pack,
   onItem: (item) => radio.notify(item),
   onChange: () => radio.emitState(),
   runTurn: ({ thread, prompt, onEvent }) => {
@@ -313,7 +314,7 @@ const server = http.createServer(async (req, res) => {
 
   // Approval bridge: only from this machine, only with this run's secret.
   if (req.method === 'POST' && url.pathname === '/internal/approve') {
-    if (!local || req.headers['x-firstmate-secret'] !== secret) { res.writeHead(403).end(); return; }
+    if (!local || !sameSecret(req.headers['x-firstmate-secret'], secret)) { res.writeHead(403).end(); return; }
     try {
       const ask = JSON.parse(await readBody(req));
       // A turn run for another dispatcher asks that dispatcher's operator.
@@ -462,7 +463,8 @@ wss.on('connection', (ws, req) => {
     send(ws, { type: 'state', state: radio.snapshot() });
     // Greet a fresh session; stay quiet on a reconnect after a dropout.
     if (!hello.reconnect) {
-      const greeting = { type: 'say', id: 0, text: radio.greeting(), rich: radio.greeting() };
+      const text = radio.greet();
+      const greeting = { type: 'say', id: 0, text, rich: text };
       send(ws, ws.role === 'radio' ? withVoice(greeting) : greeting);
     }
   };

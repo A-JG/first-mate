@@ -127,9 +127,9 @@ describe('PR #1 — Eval CI Gate, Router Replay, Binary Judge & OpenTelemetry Tr
 
   // --- FEAT-01: Dataset ---
 
-  it('[FEAT-01][acceptance] dataset.jsonl holds 107 valid cases with unique ids and non-empty utterances', () => {
+  it('[FEAT-01][acceptance] dataset.jsonl holds 180 valid cases with unique ids and non-empty utterances', () => {
     const cases = loadJsonl(join(ROOT, 'evals', 'dataset.jsonl'));
-    assert.equal(cases.length, 107);
+    assert.equal(cases.length, 180);
     const ids = new Set();
     for (const c of cases) {
       assert.equal(typeof c.id, 'string');
@@ -271,9 +271,9 @@ describe('PR #1 — Eval CI Gate, Router Replay, Binary Judge & OpenTelemetry Tr
     assert.notEqual(judgeKeyOf(promptA, 'sonnet'), judgeKeyOf(promptA, 'haiku'));
   });
 
-  it('[FEAT-05][acceptance] calibration-set.jsonl has 64 traces (32 pass, 32 fail) and calibrate.js passes offline', () => {
+  it('[FEAT-05][acceptance] calibration-set.jsonl has 80 traces (40 pass, 40 fail) and calibrate.js passes offline', () => {
     const traces = loadJsonl(join(ROOT, 'evals', 'calibration-set.jsonl'));
-    assert.equal(traces.length, 64);
+    assert.equal(traces.length, 80);
 
     const sb = makeSandbox();
     const res = runNode(sb, ['evals/calibrate.js']);
@@ -302,69 +302,93 @@ describe('PR #1 — Eval CI Gate, Router Replay, Binary Judge & OpenTelemetry Tr
   });
 
   it('[FEAT-05][adversarial] calibrate.js fails when TPR drops below 0.85, when TNR drops below 0.85, and when kappa drops below 0.75', () => {
-    // 1. Breach TPR (< 0.85): flip 6 pass verdicts to fail (26/32 = 0.8125 < 0.85)
+    const flipsToBreach = (total, floor) => {
+      let n = 1;
+      while (n < total && (total - n) / total >= floor) n += 1;
+      return n;
+    };
+
+    // 1. Breach TPR (< 0.85): derive the minimal pass-verdict flip count so TPR falls strictly below TARGETS.tpr
     {
       const sb = makeSandbox();
       const rp = join(sb, 'evals', 'fixtures', 'judge-replay.jsonl');
       const entries = loadJsonl(rp);
+      const passCount = entries.filter((e) => entryIsPass(e) === true).length;
+      const toFlip = flipsToBreach(passCount, TARGETS.tpr);
+      assert.ok((passCount - toFlip) / passCount < TARGETS.tpr);
       let flipped = 0;
       const mutated = entries.map((e) => {
-        if (flipped < 6 && entryIsPass(e) === true) {
+        if (flipped < toFlip && entryIsPass(e) === true) {
           flipped += 1;
           return flipVerdictEntry(e);
         }
         return e;
       });
-      assert.equal(flipped, 6);
+      assert.equal(flipped, toFlip);
       writeFileSync(rp, `${mutated.map((e) => JSON.stringify(e)).join('\n')}\n`, 'utf8');
       const res = runNode(sb, ['evals/calibrate.js']);
       assert.notEqual(res.status, 0, 'calibrate.js must fail when TPR < 0.85');
     }
 
-    // 2. Breach TNR (< 0.85): flip 6 fail verdicts to pass (26/32 = 0.8125 < 0.85)
+    // 2. Breach TNR (< 0.85): derive the minimal fail-verdict flip count so TNR falls strictly below TARGETS.tnr
     {
       const sb = makeSandbox();
       const rp = join(sb, 'evals', 'fixtures', 'judge-replay.jsonl');
       const entries = loadJsonl(rp);
+      const failCount = entries.filter((e) => entryIsPass(e) === false).length;
+      const toFlip = flipsToBreach(failCount, TARGETS.tnr);
+      assert.ok((failCount - toFlip) / failCount < TARGETS.tnr);
       let flipped = 0;
       const mutated = entries.map((e) => {
-        if (flipped < 6 && entryIsPass(e) === false) {
+        if (flipped < toFlip && entryIsPass(e) === false) {
           flipped += 1;
           return flipVerdictEntry(e);
         }
         return e;
       });
-      assert.equal(flipped, 6);
+      assert.equal(flipped, toFlip);
       writeFileSync(rp, `${mutated.map((e) => JSON.stringify(e)).join('\n')}\n`, 'utf8');
       const res = runNode(sb, ['evals/calibrate.js']);
       assert.notEqual(res.status, 0, 'calibrate.js must fail when TNR < 0.85');
     }
 
-    // 3. Breach Cohen's kappa (< 0.75) while keeping TPR >= 0.85 AND TNR >= 0.85:
-    // On 32 pass + 32 fail, flipping 4 pass + 4 fail gives TPR = 28/32 = 0.875, TNR = 28/32 = 0.875,
-    // Po = 56/64 = 0.875, Pe = 0.5, kappa = (0.875 - 0.5)/0.5 = 0.75 (borderline);
-    // flipping 4 pass + 5 fail gives TPR = 0.875, TNR = 27/32 = 0.84375.
-    // Wait: on 32/32 balanced, max errors with both >= 0.85 is 4+4 (kappa = 0.750 exactly).
-    // Flipping 5 pass + 5 fail gives kappa = 0.6875 < 0.75 (also clearly fails gate).
+    // 3. Breach Cohen's kappa (< 0.75) while keeping TPR >= 0.85 and TNR >= 0.85 where possible
     {
       const sb = makeSandbox();
       const rp = join(sb, 'evals', 'fixtures', 'judge-replay.jsonl');
       const entries = loadJsonl(rp);
+      const passCount = entries.filter((e) => entryIsPass(e) === true).length;
+      const failCount = entries.filter((e) => entryIsPass(e) === false).length;
+      let pTarget = flipsToBreach(passCount, TARGETS.tpr) - 1;
+      let fTarget = flipsToBreach(failCount, TARGETS.tnr) - 1;
+      const kappaFor = (fn, fp) => {
+        const tp = passCount - fn;
+        const tn = failCount - fp;
+        const n = passCount + failCount;
+        const po = (tp + tn) / n;
+        const pe = (passCount / n) * ((tp + fp) / n) + (failCount / n) * ((tn + fn) / n);
+        return pe === 1 ? 1 : (po - pe) / (1 - pe);
+      };
+      while (kappaFor(pTarget, fTarget) >= TARGETS.kappa) {
+        pTarget += 1;
+        fTarget += 1;
+      }
+      assert.ok(kappaFor(pTarget, fTarget) < TARGETS.kappa);
       let pFlipped = 0;
       let fFlipped = 0;
       const mutated = entries.map((e) => {
-        if (pFlipped < 5 && entryIsPass(e) === true) {
+        if (pFlipped < pTarget && entryIsPass(e) === true) {
           pFlipped += 1;
           return flipVerdictEntry(e);
         }
-        if (fFlipped < 5 && entryIsPass(e) === false) {
+        if (fFlipped < fTarget && entryIsPass(e) === false) {
           fFlipped += 1;
           return flipVerdictEntry(e);
         }
         return e;
       });
-      assert.equal(pFlipped, 5);
-      assert.equal(fFlipped, 5);
+      assert.equal(pFlipped, pTarget);
+      assert.equal(fFlipped, fTarget);
       writeFileSync(rp, `${mutated.map((e) => JSON.stringify(e)).join('\n')}\n`, 'utf8');
       const res = runNode(sb, ['evals/calibrate.js']);
       assert.notEqual(res.status, 0, 'calibrate.js must fail when kappa < 0.75');

@@ -3,7 +3,7 @@
   "terminators": ["over and out"],
   "courtesy": ["over"],
   "commands": {
-    "yes": ["bravo", "affirmative"],
+    "yes": ["bravo"],
     "no": ["veto", "negative", "scratch that"],
     "next": ["segue"],
     "more": ["crescendo"],

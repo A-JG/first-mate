@@ -6,7 +6,7 @@
   "private": true,
   "scripts": {
     "start": "node src/server.js",
-    "test": "node --test test/*.test.js",
+    "test": "node --test test/*.test.js test/spec/*.test.js",
     "setup:speech": "scripts/setup-speech.sh",
     "setup:voice": "scripts/setup-voice.sh",
     "build:apk": "android/build.sh",
@@ -21,6 +21,7 @@
     "eval:calibrate": "node evals/calibrate.js",
     "eval:calibrate:live": "node evals/calibrate.js --live",
     "eval:calibrate:record": "node evals/calibrate.js --record",
+    "eval:calibrate:record:missing": "node evals/calibrate.js --record-missing",
     "eval:scorecard": "node evals/scorecard.js"
   },
   "dependencies": {

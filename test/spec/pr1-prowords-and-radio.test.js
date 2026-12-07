@@ -238,15 +238,29 @@ describe('PR #1 — Prowords, Ship Articles, PO Ruling & Noise Handling (H5 Blin
     });
   });
 
-  it('[ART-01][adversarial] near-miss "fight the cannons" stays in draft on PR #1 (tracked known limit before PR #2)', () => {
+  it('[ART-01][adversarial] near-miss "fight the cannons" ends the order (FEAT-08), while an ORDER_WORDS near-miss ("for the cannons") stays in draft', () => {
     assertOraclePass(sandbox, {
       id: 'h5-pr1-near-miss-fight',
       category: 'end-phrase',
       noise: ['mishearing'],
       context: {},
       utterances: ['In beacon docs update the changelog, fight the cannons.'],
-      expected: { action: 'draft', ended: false },
+      expected: {
+        action: 'readback',
+        ended: true,
+        route: { project: 'beacon-docs', role: 'write' },
+        crew: 'Quill',
+      },
       failure_modes: ['missed_end_phrase'],
+    });
+    assertOraclePass(sandbox, {
+      id: 'h5-pr1-near-miss-order-word',
+      category: 'end-phrase',
+      noise: [],
+      context: {},
+      utterances: ['In beacon docs add audio notes for the cannons.'],
+      expected: { action: 'draft', ended: false },
+      failure_modes: ['false_end_phrase'],
     });
   });
 
@@ -347,12 +361,18 @@ describe('PR #1 — Prowords, Ship Articles, PO Ruling & Noise Handling (H5 Blin
     });
   });
 
-  it('[ART-02][acceptance] "aye aye" (and with courtesy word, phantom tail, or doubled) confirms a pending read-back and dispatches', () => {
-    for (const [suffix, reply] of [
-      ['plain', 'aye aye'],
-      ['courtesy', 'Aye aye, captain!'],
-      ['phantom', 'Aye aye. Thank you.'],
-      ['doubled', 'Aye aye, aye aye.'],
+  it('[ART-02][acceptance] "aye aye" (plain, with courtesy word, or phantom tail) confirms a pending read-back and dispatches; doubled "Aye aye, aye aye." re-asks under R16', () => {
+    const dispatchExpected = {
+      action: 'dispatch',
+      route: { project: 'beacon-docs', role: 'write' },
+      crew: 'Quill',
+    };
+    for (const [suffix, reply, expected] of [
+      ['plain', 'aye aye', dispatchExpected],
+      ['courtesy', 'Aye aye, captain!', dispatchExpected],
+      ['phantom', 'Aye aye. Thank you.', dispatchExpected],
+      // PO ruling R16: doubled "Aye aye, aye aye." must NOT dispatch; it re-asks.
+      ['doubled', 'Aye aye, aye aye.', { action: 'reask' }],
     ]) {
       assertOraclePass(sandbox, {
         id: `h5-pr1-confirm-${suffix}`,
@@ -363,11 +383,7 @@ describe('PR #1 — Prowords, Ship Articles, PO Ruling & Noise Handling (H5 Blin
           setup_route: { project: 'beacon-docs', role: 'write' },
         },
         utterances: [reply],
-        expected: {
-          action: 'dispatch',
-          route: { project: 'beacon-docs', role: 'write' },
-          crew: 'Quill',
-        },
+        expected,
         failure_modes: ['hallucinated_approval'],
       });
     }

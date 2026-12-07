@@ -34,10 +34,10 @@ jobs:
       - name: Deterministic eval (107 noisy transcripts, replayed router)
         run: npm run eval:deterministic -- --trace
 
-      - name: Judge calibration (TPR, TNR, Cohen's kappa)
+      - name: Judge calibration replay (recorded verdicts) (TPR, TNR, Cohen's kappa)
         run: npm run eval:calibrate
 
-      - name: Judge calibration with Haiku as judge (comparison, not gating)
+      - name: Judge calibration replay (recorded verdicts) with Haiku as judge (comparison, not gating)
         continue-on-error: true
         run: npm run eval:calibrate
         env:
