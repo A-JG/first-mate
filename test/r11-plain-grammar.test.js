@@ -6,10 +6,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { describeRequest, outsidePlain } from '../src/brief.js';
+import { outsidePlain, describeRequest as describeShipped, readBack } from '../src/brief.js';
 import { check, PROGRAMS, WRAPPERS } from '../src/plain.js';
 import { scrub, normalize } from '../src/prowords.js';
 import { grammarLines, INDENT } from './lib/plain-doc.js';
+// Round 13: the confident reader is switched off in the shipped path
+// (CONFIDENT_SHELL_READER, src/brief.js). These are its own tests, kept for
+// the follow-up reader slice: they run against it directly.
+const describeRequest = (tool, input, opts = {}) => describeShipped(tool, input, { ...opts, reader: readBack });
 
 const read = (command) => describeRequest('Bash', { command }).summary;
 const security = readFileSync(new URL('../SECURITY.md', import.meta.url), 'utf8');

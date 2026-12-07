@@ -7,10 +7,14 @@
 // tables. Each test fails on 7d6c814.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { describeRequest, outsidePlain } from '../src/brief.js';
+import { outsidePlain, describeRequest as describeShipped, readBack } from '../src/brief.js';
 import { check, readOptions, PROGRAMS, WORD_CHARS, OPERATORS, REDIRECTS } from '../src/plain.js';
 import { generate12 } from './lib/shell-gen.js';
 import { judge11 } from './r11-reader-generative.test.js';
+// Round 13: the confident reader is switched off in the shipped path
+// (CONFIDENT_SHELL_READER, src/brief.js). These are its own tests, kept for
+// the follow-up reader slice: they run against it directly.
+const describeRequest = (tool, input, opts = {}) => describeShipped(tool, input, { ...opts, reader: readBack });
 
 const read = (command) => describeRequest('Bash', { command }).summary;
 const UNREAD = /^run a command (I can't read in full|whose program I can't name)/;

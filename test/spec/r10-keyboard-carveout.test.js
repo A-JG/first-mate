@@ -104,7 +104,7 @@ function makeHarness(pack, { autoAdvance = false } = {}) {
     project = 'galley-api',
     command = 'rm -rf ~',
     description = 'Check server status.',
-    coreChecks = [/\brm\b/i, /\bdeletes?\s+files\b/i],
+    coreChecks = [/run a command I can't read in full/i, /\bdeletes?\s+files\b/i],
   } = {}) {
     const described = describeRequest('Bash', { command, description }, { pack });
     const plainSummary = stripBackticks(described.summary);

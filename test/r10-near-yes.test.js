@@ -41,7 +41,7 @@ function net() {
 }
 
 const SPOKEN = { voice: true, overlapped: false };
-const HEADLINE = /^Bones, harbor\. Asks leave to run `?rm.*deletes files.* Aye aye, or walk the plank\?$/;
+const HEADLINE = /^Bones, harbor\. Asks leave to run a command I can't read in full.*deletes files.* Aye aye, or walk the plank\?$/;
 const NEAR_YES = ['Aye.', 'Affirmative.', 'Aye bye.', 'Affirmative, over.', 'Aye, captain.', 'aye matey over'];
 
 // ---- ruling 1: near yes over a waiting approval ----
@@ -75,7 +75,7 @@ for (const word of NEAR_YES) {
         // typed yes gets it once more, asked at the keyboard, and the typed
         // yes after that approves.
         assert.deepEqual(n.allowed(), []);
-        assert.match(n.last(), /^No speaker is connected: type your aye aye\. Bones, harbor\. Asks leave to run `?rm.*Aye aye, or walk the plank\?$/);
+        assert.match(n.last(), /^No speaker is connected: type your aye aye\. Bones, harbor\. Asks leave to run a command I can't read in full.*Aye aye, or walk the plank\?$/);
         await n.hear('Aye aye.');
         assert.deepEqual(n.allowed(), []);
         assert.match(n.last(), HEADLINE);

@@ -136,7 +136,7 @@ test('pirate: a full exchange in pirate speak', async () => {
   await settle();
   assert.equal(last(), 'Flint awaits yer word.');
   await hear('parley');
-  assert.equal(last(), 'Flint, bird log. Asks leave to run npm publish. The agent says: Publish the package. Aye aye, or walk the plank?');
+  assert.equal(last(), "Flint, bird log. Asks leave to run a command I can't read in full. The agent says: Publish the package. Say more grog for all of it. Aye aye, or walk the plank?");
   await hear('Belay that, do not publish anything. Over and out.');
   // Denied at once; the words with it are read back and wait for a yes (R15).
   assert.deepEqual(await ask, { allow: false, message: undefined });

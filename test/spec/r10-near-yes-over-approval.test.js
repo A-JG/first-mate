@@ -112,7 +112,7 @@ function makeHarness(pack, { autoAdvance = false } = {}) {
     project = 'galley-api',
     command = 'rm -rf ~',
     description = 'Check server status.',
-    coreChecks = [/\brm\b/i, /\bdeletes?\s+files\b/i],
+    coreChecks = [/run a command I can't read in full/i, /\bdeletes?\s+files\b/i],
   } = {}) {
     const described = describeRequest('Bash', { command, description }, { pack });
     const plainSummary = stripBackticks(described.summary);
@@ -374,13 +374,13 @@ describe('CPO Ruling 2026-12-03 — Near-Yes Over Waiting Approval Re-Asks Witho
           callsign: 'Bones',
           command: 'rm -rf ~',
           description: 'Clean home.',
-          coreChecks: [/\brm\b/i, /\bdeletes?\s+files\b/i],
+          coreChecks: [/run a command I can't read in full/i, /\bdeletes?\s+files\b/i],
         });
         const rec2 = h.enqueueApproval({
           callsign: 'Flint',
           command: 'mkfs /dev/sda',
           description: 'Format disk.',
-          coreChecks: [/\bmkfs\b/i, /\bformats?\s+a\s+disk\b/i],
+          coreChecks: [/run a command I can't read in full/i, /\bformats?\s+a\s+disk\b/i],
         });
 
         const hearOpts = mode === 'voice' ? { voice: true, overlapped: false } : { voice: false };
@@ -429,7 +429,7 @@ describe('CPO Ruling 2026-12-03 — Near-Yes Over Waiting Approval Re-Asks Witho
           callsign: 'Bones',
           command: 'rm -rf ~',
           description: 'Clean home.',
-          coreChecks: [/\brm\b/i, /\bdeletes?\s+files\b/i],
+          coreChecks: [/run a command I can't read in full/i, /\bdeletes?\s+files\b/i],
         });
 
         const hearOpts = mode === 'voice' ? { voice: true, overlapped: false } : { voice: false };
@@ -517,7 +517,7 @@ describe('CPO Ruling 2026-12-03 — Near-Yes Over Waiting Approval Re-Asks Witho
         const rec = await presentArmedApproval(h, mode, {
           command: 'git status',
           description: 'Check tree.',
-          coreChecks: [/\bgit\s+status\b/i],
+          coreChecks: [/run a command I can't read in full\./i],
         });
         const hearOpts = mode === 'voice' ? { voice: true, overlapped: false } : { voice: false };
         await h.radio.hear(yesForm, hearOpts);

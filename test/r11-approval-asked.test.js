@@ -43,8 +43,8 @@ function net({ autoAdvance = false } = {}) {
 }
 
 const SPOKEN = { voice: true, overlapped: false };
-const RM = /^Bones, harbor\. Asks leave to run `?rm.*deletes files.* Aye aye, or walk the plank\?$/;
-const NPM = /^Bones, harbor\. Asks leave to run `?npm test.* Aye aye, or walk the plank\?$/;
+const RM = /^Bones, harbor\. Asks leave to run a command I can't read in full.*deletes files.* Aye aye, or walk the plank\?$/;
+const NPM = /^Bones, harbor\. Asks leave to run a command I can't read in full\..* Aye aye, or walk the plank\?$/;
 
 test('H4 r7 finding 1, case 1: autoAdvance after a typed yes on a report brings the approval up unasked', async () => {
   const n = net({ autoAdvance: true });

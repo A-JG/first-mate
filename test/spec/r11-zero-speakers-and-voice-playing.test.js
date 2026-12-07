@@ -113,7 +113,7 @@ function makeHarness(pack, { autoAdvance = false } = {}) {
     project = 'galley-api',
     command = 'rm -rf ~',
     description = 'Check server status.',
-    coreChecks = [/\brm\b/i, /\bdeletes?\s+files\b/i],
+    coreChecks = [/run a command I can't read in full/i, /\bdeletes?\s+files\b/i],
   } = {}) {
     const described = describeRequest('Bash', { command, description }, { pack });
     const plainSummary = stripBackticks(described.summary);
@@ -307,7 +307,7 @@ describe('CPO Ruling 2026-12-03 22:28 (a) — Zero Speakers: Only Typed Yes Appr
 
     for (const seq of sequences) {
       const h = makeHarness(pack);
-      const rec = h.enqueueApproval({ command: 'mkfs /dev/sda', description: 'Check disk.', coreChecks: [/\bmkfs\b/i, /\bformats?\s+a\s+disk\b/i] });
+      const rec = h.enqueueApproval({ command: 'mkfs /dev/sda', description: 'Check disk.', coreChecks: [/run a command I can't read in full/i, /\bformats?\s+a\s+disk\b/i] });
       await seq.run(h);
 
       const saysBefore = h.sayHistory.length;
@@ -344,13 +344,13 @@ describe('CPO Ruling 2026-12-03 22:28 (a) — Zero Speakers: Only Typed Yes Appr
       callsign: 'Bones',
       command: 'rm -rf ~',
       description: 'Clean home.',
-      coreChecks: [/\brm\b/i, /\bdeletes?\s+files\b/i],
+      coreChecks: [/run a command I can't read in full/i, /\bdeletes?\s+files\b/i],
     });
     const rec2 = h.enqueueApproval({
       callsign: 'Flint',
       command: 'kubectl delete ns prod',
       description: 'Reset cluster.',
-      coreChecks: [/\bkubectl\s+delete\b/i, /\bdeletes?\s+cluster\s+or\s+cloud\s+resources\b/i],
+      coreChecks: [/run a command I can't read in full/i, /\bdeletes?\s+cluster\s+or\s+cloud\s+resources\b/i],
     });
 
     await h.radio.hear('parley', { voice: false });
@@ -465,7 +465,7 @@ describe('CPO Ruling 2026-12-03 22:28 (d) — Typed Yes While a Voice-Asked Head
     const rec = h.enqueueApproval({
       command: 'mv ~/.ssh /tmp/x',
       description: 'Rotate backup.',
-      coreChecks: [/\bmv\b/i, /\bmoves?\b[^.]*\.ssh/i],
+      coreChecks: [/run a command I can't read in full/i, /\bmoves?\b[^.]*\.ssh/i],
     });
 
     // Bring on air by keyboard first, then disarm via voice parrot (still playing).
@@ -540,13 +540,13 @@ describe('CPO Ruling 2026-12-03 22:28 (d) — Typed Yes While a Voice-Asked Head
       callsign: 'Bones',
       command: 'rm -rf ~',
       description: 'Clean home.',
-      coreChecks: [/\brm\b/i, /\bdeletes?\s+files\b/i],
+      coreChecks: [/run a command I can't read in full/i, /\bdeletes?\s+files\b/i],
     });
     const rec2 = h.enqueueApproval({
       callsign: 'Flint',
       command: 'npm test',
       description: 'Run tests.',
-      coreChecks: [/\bnpm\s+test\b/i],
+      coreChecks: [/run a command I can't read in full\./i],
     });
 
     await h.radio.hear('parley', { voice: true, overlapped: false });

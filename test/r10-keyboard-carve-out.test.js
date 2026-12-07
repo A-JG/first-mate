@@ -40,7 +40,7 @@ function net() {
 }
 
 const SPOKEN = { voice: true, overlapped: false };
-const HEADLINE = /^Bones, harbor\. Asks leave to run `?rm.*deletes files.* Aye aye, or walk the plank\?$/;
+const HEADLINE = /^Bones, harbor\. Asks leave to run a command I can't read in full.*deletes files.* Aye aye, or walk the plank\?$/;
 
 // ---- ruling 2: the keyboard carve-out ----
 
@@ -88,7 +88,7 @@ test('ruling 2: the recogniser hears the operator talking: a typed yes after it 
 
 test('ruling 2: anything heard by voice after the headline, even its own echo, takes the carve-out away', async () => {
   const n = await keyboardHeadline();
-  await n.hear('Asks leave to run rm, which deletes files', { voice: true, overlapped: true });
+  await n.hear("Asks leave to run a command I can't read in full, which deletes files", { voice: true, overlapped: true });
   await n.hear('Aye aye.');
   assert.deepEqual(n.allowed(), []);
   assert.match(n.last(), HEADLINE);

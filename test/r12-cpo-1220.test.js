@@ -38,7 +38,7 @@ function net() {
   return { radio, said, hear, ask, allowed, last: () => said.at(-1)?.text };
 }
 
-const RM = /^Bones, harbor\. Asks leave to run `?rm.*deletes files.* Aye aye, or walk the plank\?$/;
+const RM = /^Bones, harbor\. Asks leave to run a command I can't read in full.*deletes files.* Aye aye, or walk the plank\?$/;
 
 test('CPO 12:20 ruling 1: a typed "steady as she goes" back to an approval is never taken as read on the screen', async () => {
   // Speakers that never report, and the same with the speaker dropped after

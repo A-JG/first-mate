@@ -8,11 +8,15 @@ import { Store } from '../src/store.js';
 import { Agents } from '../src/agents.js';
 import { Radio } from '../src/radio.js';
 import { parse, scrub, exactYes } from '../src/prowords.js';
-import { describeRequest, claim, extractBrief } from '../src/brief.js';
+import { claim, extractBrief, describeRequest as describeShipped, readBack } from '../src/brief.js';
 import { Pairing } from '../src/net.js';
 import { withSpan, setExporter } from '../src/trace.js';
 import { gateProblems, metrics } from '../evals/calibrate.js';
 import { invariants } from '../evals/invariants.js';
+// Round 13: the confident reader is switched off in the shipped path
+// (CONFIDENT_SHELL_READER, src/brief.js). These are its own tests, kept for
+// the follow-up reader slice: they run against it directly.
+const describeRequest = (tool, input, opts = {}) => describeShipped(tool, input, { ...opts, reader: readBack });
 
 const pack = JSON.parse(readFileSync(new URL('../packs/pirate.json', import.meta.url), 'utf8'));
 const PROJECTS = [{ name: 'harbor', cwd: '/p/harbor', spoken: 'harbor' }];
@@ -148,7 +152,8 @@ test('R9: over four programs the First Mate says how to hear them all', async ()
   const n = net();
   await n.ask('ls; pwd; echo ok; rm -rf x; df', 'List the files.');
   await n.hear('parley');
-  assert.match(n.last(), /Asks leave to run 5 programs: ls, pwd, echo, rm, and one more, which deletes files\. The agent says: List the files\. Say more grog for all of it\. Aye aye, or walk the plank\?$/);
+  // Round 13: every shell line is read opaquely (CONFIDENT_SHELL_READER off).
+  assert.match(n.last(), /Asks leave to run a command I can't read in full, which deletes files\. The agent says: List the files\. Say more grog for all of it\. Aye aye, or walk the plank\?$/);
 });
 
 test('R9 finding 9: the agent\'s claim is one sentence of at most 120 characters', () => {
@@ -330,7 +335,7 @@ test('R9b finding 1: a compound command still names its programs, the wrapped on
   // Every compound line ends with the "more grog" hint, before the question.
   const line = await spoken('mv ~/.ssh /tmp/x 2>/tmp/log');
   assert.ok(line.endsWith(`${MORE} Aye aye, or walk the plank?`), line);
-  assert.match(line, /mv/);
+  assert.match(line, /moves ~\/\.ssh/); // round 13: the spoken line is opaque
 });
 
 test('R9b finding 2: inline code, a bare redirect, an unnameable program and an odd here-document tag', () => {
@@ -524,7 +529,7 @@ test('R18 finding 8: with no speaker registered, autoAdvance never moves onto an
   m.radio.playback({ id: m.radio.seq, state: 'done' });
   await m.hear('Aye aye.');
   assert.equal(m.radio.mode, 'briefing', 'moved onto the next request');
-  assert.match(m.last(), /rm/);
+  assert.match(m.last(), /deletes files/); // round 13: the opaque reading names no program
 });
 
 // ---- Fixes from the r3 spec tests ----
@@ -793,9 +798,12 @@ test('CPO 2026-12-03 ruling 4: missed wrappers and Unicode confusables are plann
   assert.match(features, /\["Approvals: catch the wrappers[^\]]*planned"\]:::planned/);
   assert.match(features, /\["Approvals: fold look-alike letters[^\]]*planned"\]:::planned/);
   assert.match(security, /The boundary for commands is the read-back plus one yes per command\./);
-  // What the docs say happens today is what happens (R13: no claim beyond what is built).
-  assert.equal(describeRequest('Bash', { command: 'pkexec rm -rf /' }).summary, "run a command I can't read in full, a compound command using `pkexec` and `rm`, which deletes files.");
-  assert.equal(describeRequest('Bash', { command: 'nsenter -t 1 -m sh' }).summary, "run a command I can't read in full, a compound command using `nsenter`.");
+  // What the docs say happens today is what happens (R13: no claim beyond
+  // what is built): the shipped path, with the reader switched off.
+  assert.equal(describeShipped('Bash', { command: 'pkexec rm -rf /' }).summary, "run a command I can't read in full, which deletes files.");
+  assert.equal(describeShipped('Bash', { command: 'nsenter -t 1 -m sh' }).summary, "run a command I can't read in full.");
+  assert.match(features, /`pkexec rm -rf \/` is said as "run a command I can't read in full, which deletes files"/);
+  assert.match(security, /`pkexec rm -rf \/` is "run a command I can't read in full, which deletes files"/);
   // Every command still needs its own read-back and yes: no standing approval.
   const config = JSON.parse(readFileSync(new URL('../config.json', import.meta.url), 'utf8'));
   assert.deepEqual(config.allowedTools ?? [], []);

@@ -57,7 +57,10 @@ function net() {
 }
 
 const voiced = { voice: true, overlapped: true };
-const HEADLINE = (cmd) => new RegExp(`^Bones, harbor\\. Asks leave to run ${cmd}.* Aye aye, or walk the plank\\?$`);
+// Round 13: every shell line is read opaquely (CONFIDENT_SHELL_READER off);
+// the two commands are told apart by their risk words.
+const SAID = { rm: "a command I can't read in full, which deletes files", 'npm test': "a command I can't read in full\\." };
+const HEADLINE = (cmd) => new RegExp(`^Bones, harbor\\. Asks leave to run ${SAID[cmd] ?? cmd}.* Aye aye, or walk the plank\\?$`);
 
 // ---- (a) the five sequences from the review ----
 
@@ -73,7 +76,7 @@ test('H4 r5 finding 1a: stow, parley the next approval, avast, aye aye never app
     await n.hear('parley');
     assert.match(n.last(), HEADLINE('npm test'));
     await n.hear(...avast);
-    assert.equal(n.radio.current?.brief.headline.startsWith('run `npm test`'), true, 'avast never switches the item');
+    assert.equal(n.radio.current?.brief.headline.startsWith("run a command I can't read in full. "), true, 'avast never switches the item');
     await n.hear('Aye aye.');
     assert.deepEqual(n.allowed(), [], 'a yes after avast approves nothing');
     assert.match(n.last(), HEADLINE('npm test'), 'the headline on the air is said again, whole');
@@ -134,7 +137,7 @@ test('H4 r5 finding 1d: a pause left over from a finished line never redirects a
   await n.hear('parley');
   n.radio.playback({ id: n.radio.seq, state: 'start', at: 10 });
   await n.hear('Avast.', voiced);
-  assert.match(n.radio.current.brief.headline, /npm test/);
+  assert.match(n.radio.current.brief.headline, /^run a command I can't read in full\. /); // npm test (round 13: opaque)
   await n.hear('Aye aye.');
   assert.deepEqual(n.allowed(), []);
   assert.match(n.last(), HEADLINE('npm test'));
@@ -221,7 +224,7 @@ test('R3: a headline cut short by the speaker is not heard whole', async () => {
 test('R3: anything said over the headline stands between it and a yes; a long echo of the headline does not', async () => {
   for (const [over, stands] of [
     ['walk the plank', false], ['stow it', false], ['hang on', false], ['Aye aye.', false],
-    ['Asks leave to run rm, which deletes files', true],
+    ["Asks leave to run a command I can't read in full, which deletes files", true],
   ]) {
     const n = net();
     n.radio.setSpeakers(1);
@@ -276,7 +279,9 @@ const TYPE_YES = (LINES.typeYes ?? '').replace('{yes}', 'aye aye');
 // here from the pack, not from the radio.
 function expectedHeadline(item) {
   const yesNo = 'Aye aye, or walk the plank?';
-  const plain = item.brief.headline.replace(/`/g, '');
+  // Round 13: every shell headline is opaque, so it always ends with how to
+  // hear it all ("more grog").
+  const plain = `${item.brief.headline.replace(/`/g, '')}${item.brief.more ? ` ${(LINES.allHint ?? '').replace('{more}', 'more grog')}` : ''}`;
   return pack.lines.approval.replace('{who}', 'Bones, harbor.').replace('{headline}', plain).replace('{yesNo}', yesNo);
 }
 

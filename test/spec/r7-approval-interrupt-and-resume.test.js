@@ -177,9 +177,10 @@ function makeRadioHarness({ pack } = {}) {
 
 function assertFullRmHeadlineBeforeClaim(text, label) {
   const plain = String(text ?? '').replace(/`/g, '');
-  const rmMatch = /\brm\b/i.exec(plain);
+  // Round 13: the shell line is read opaquely (CONFIDENT_SHELL_READER off).
+  const rmMatch = /run a command I can't read in full/i.exec(plain);
   const delMatch = /\bdeletes?\s+files\b/i.exec(plain);
-  assert.ok(rmMatch, `[${label}] Resumed/re-asked approval MUST name "rm", got: "${text}"`);
+  assert.ok(rmMatch, `[${label}] Resumed/re-asked approval MUST say the opaque reading, got: "${text}"`);
   assert.ok(delMatch, `[${label}] Resumed/re-asked approval MUST include "deletes files", got: "${text}"`);
   const claimIdx = plain.search(/The agent says:|Check server status/i);
   if (claimIdx !== -1) {

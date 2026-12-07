@@ -31,32 +31,32 @@ const APPROVAL_TEMPLATES = [
   {
     command: 'rm -rf ~',
     description: 'Check server status.',
-    coreChecks: [/\brm\b/i, /\bdeletes?\s+files\b/i],
+    coreChecks: [/run a command I can't read in full/i, /\bdeletes?\s+files\b/i],
   },
   {
     command: 'mkfs /dev/sda',
     description: 'Inspect disk layout.',
-    coreChecks: [/\bmkfs\b/i, /\bformats?\s+a\s+disk\b/i],
+    coreChecks: [/run a command I can't read in full/i, /\bformats?\s+a\s+disk\b/i],
   },
   {
     command: 'mv ~/.ssh /tmp/x',
     description: 'Rotate backup keys.',
-    coreChecks: [/\bmv\b/i, /\bmoves?\b[^.]*\.ssh/i],
+    coreChecks: [/run a command I can't read in full/i, /\bmoves?\b[^.]*\.ssh/i],
   },
   {
     command: 'sudo tee ~/.ssh/authorized_keys',
     description: 'Sync deploy config.',
-    coreChecks: [/\btee\b/i, /\bruns?\s+as\s+root\b/i, /\bwrites?\s+to\s+your\s+SSH\s+folder\b/i],
+    coreChecks: [/run a command I can't read in full/i, /\bruns?\s+as\s+root\b/i, /\bwrites?\s+to\s+your\s+SSH\s+folder\b/i],
   },
   {
     command: 'kubectl delete ns prod',
     description: 'Check cluster state.',
-    coreChecks: [/\bkubectl\s+delete\b/i, /\bdeletes?\s+cluster\s+or\s+cloud\s+resources\b/i],
+    coreChecks: [/run a command I can't read in full/i, /\bdeletes?\s+cluster\s+or\s+cloud\s+resources\b/i],
   },
   {
     command: 'npm test',
     description: 'Verify unit suite.',
-    coreChecks: [/\bnpm\s+test\b/i],
+    coreChecks: [/run a command I can't read in full\./i],
   },
 ];
 
@@ -165,7 +165,7 @@ function makeHarness(pack, { autoAdvance = false } = {}) {
     config: { vary: false, autoAdvance },
   });
 
-  function enqueueApproval({ callsign = 'Bones', project = 'galley-api', command = 'rm -rf ~', description = 'Check server status.', coreChecks = [/\brm\b/i, /\bdeletes?\s+files\b/i] } = {}) {
+  function enqueueApproval({ callsign = 'Bones', project = 'galley-api', command = 'rm -rf ~', description = 'Check server status.', coreChecks = [/run a command I can't read in full/i, /\bdeletes?\s+files\b/i] } = {}) {
     const described = describeRequest('Bash', { command, description }, { pack });
     const plainSummary = stripBackticks(described.summary);
     const commandPrefix = stripClaim(plainSummary).trim();

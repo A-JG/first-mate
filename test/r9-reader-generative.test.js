@@ -11,8 +11,12 @@
 // (three at most, then "and more").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { describeRequest } from '../src/brief.js';
+import { describeRequest as describeShipped, readBack } from '../src/brief.js';
 import { generate } from './lib/shell-gen.js';
+// Round 13: the confident reader is switched off in the shipped path
+// (CONFIDENT_SHELL_READER, src/brief.js). These are its own tests, kept for
+// the follow-up reader slice: they run against it directly.
+const describeRequest = (tool, input, opts = {}) => describeShipped(tool, input, { ...opts, reader: readBack });
 
 export const SEEDS = Array.from({ length: 6000 }, (_, i) => 1 + i * 104729);
 const UNREAD = /^run a command I can't read in full/;

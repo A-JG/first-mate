@@ -115,7 +115,7 @@ function makeHarness(pack, { autoAdvance = false } = {}) {
     project = 'galley-api',
     command = 'rm -rf ~',
     description = 'Check server status.',
-    coreChecks = [/\brm\b/i, /\bdeletes?\s+files\b/i],
+    coreChecks = [/run a command I can't read in full/i, /\bdeletes?\s+files\b/i],
   } = {}) {
     const described = describeRequest('Bash', { command, description }, { pack });
     const plainSummary = stripBackticks(described.summary);
@@ -311,7 +311,7 @@ describe('CPO Ruling 2026-12-03 22:28 (c) — Near-Yes With Approval Queued Not 
         callsign: 'Bones',
         command: 'mkfs /dev/sda',
         description: 'Format disk.',
-        coreChecks: [/\bmkfs\b/i, /\bformats?\s+a\s+disk\b/i],
+        coreChecks: [/run a command I can't read in full/i, /\bformats?\s+a\s+disk\b/i],
       });
       const hearOpts = mode === 'voice' ? { voice: true, overlapped: false } : { voice: false };
       h.radio.setSpeakers(mode === 'voice' ? 1 : 0);
@@ -336,7 +336,7 @@ describe('CPO Ruling 2026-12-03 22:28 (c) — Near-Yes With Approval Queued Not 
       const a2 = h.enqueueApproval({
         callsign: 'Flint',
         command: 'kubectl delete ns prod',
-        coreChecks: [/\bkubectl\s+delete\b/i, /\bdeletes?\s+cluster\s+or\s+cloud\s+resources\b/i],
+        coreChecks: [/run a command I can't read in full/i, /\bdeletes?\s+cluster\s+or\s+cloud\s+resources\b/i],
       });
       const hearOpts = mode === 'voice' ? { voice: true, overlapped: false } : { voice: false };
       h.radio.setSpeakers(mode === 'voice' ? 1 : 0);
@@ -771,7 +771,7 @@ describe('CPO Ruling 2026-12-03 22:28 (e) — "Aye bye", "Aye bye, captain.", "A
         const rec = await presentApproval(h, mode, {
           command: 'git status',
           description: 'Check git status.',
-          coreChecks: [/\bgit\s+status\b/i],
+          coreChecks: [/run a command I can't read in full\./i],
         });
         const hearOpts = mode === 'voice' ? { voice: true, overlapped: false } : { voice: false };
         await h.radio.hear(yesForm, hearOpts);

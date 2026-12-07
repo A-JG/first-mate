@@ -38,8 +38,8 @@ function net(config = {}) {
 }
 
 const SPOKEN = { voice: true, overlapped: false };
-const HEADLINE = /^Bones, harbor\. Asks leave to run `?rm.* Aye aye, or walk the plank\?$/;
-const TYPE_YES = /^No speaker is connected: type your aye aye\. Bones, harbor\. Asks leave to run `?rm.* Aye aye, or walk the plank\?$/;
+const HEADLINE = /^Bones, harbor\. Asks leave to run a command I can't read in full.* Aye aye, or walk the plank\?$/;
+const TYPE_YES = /^No speaker is connected: type your aye aye\. Bones, harbor\. Asks leave to run a command I can't read in full.* Aye aye, or walk the plank\?$/;
 
 test('H4 r6 finding 1: speaker drops 5 characters into the headline, reconnects, spoken yes: headline again, no approval', async () => {
   for (const reconnect of [true, false]) {
@@ -133,7 +133,7 @@ test('H4 r6 note: an approval whose claim cannot be said keeps its whole command
 });
 
 test('H4 r6 note: only whole words of the headline coming back count as its echo', async () => {
-  for (const [over, stands] of [['eave to run rm whic', false], ['Asks leave to run rm, which deletes files', true]]) {
+  for (const [over, stands] of [["eave to run a command I can't read in fu", false], ["Asks leave to run a command I can't read in full, which deletes files", true]]) {
     const n = net();
     n.radio.setSpeakers(1);
     await n.ask('rm -rf ~');

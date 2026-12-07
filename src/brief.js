@@ -772,19 +772,22 @@ const riskRank = (x) => (/^(runs code hidden|changes its environment)/.test(x) ?
 
 const COMPOUND = ['substitution', 'redirect', 'unbalanced', 'outside', 'control', 'wrapper', 'eval', 'inline', 'environment', 'opaque', 'heredoc', 'herestring', 'bare'];
 
+// The places written to summed up ("writes to or changes 2 files"), said
+// where the first of them was, ahead of "runs code hidden inside it".
+function sumWrites(all) {
+  const writes = all.filter((x) => x.startsWith('writes to') || /^(moves|empties|overwrites|destroys) `/.test(x));
+  const risks = all.filter((x) => !writes.includes(x));
+  const at = risks.findIndex((x) => riskRank(x) === 2);
+  if (writes.length) risks.splice(at < 0 ? risks.length : at, 0, `writes to or changes ${writes.length === 1 ? 'one file' : `${writes.length} files`}`);
+  return risks;
+}
+
 // Says it. `count` names how many programs instead of which; `brief` sums up
 // the places written to instead of naming each.
 function render(a, { count = false, brief = false, bare = false } = {}) {
   const named = [...new Set(a.programs.filter(Boolean))];
   const total = a.programs.length;
-  let risks = a.risks;
-  if (brief) {
-    const writes = risks.filter((x) => x.startsWith('writes to') || /^(moves|empties|overwrites|destroys) `/.test(x));
-    risks = risks.filter((x) => !writes.includes(x));
-    // Said where the first of them was, ahead of "runs code hidden inside it".
-    const at = risks.findIndex((x) => riskRank(x) === 2);
-    if (writes.length) risks.splice(at < 0 ? risks.length : at, 0, `writes to or changes ${writes.length === 1 ? 'one file' : `${writes.length} files`}`);
-  }
+  const risks = brief ? sumWrites(a.risks) : a.risks;
   const which = risks.length ? `, which ${list(risks)}` : '';
   const compound = COMPOUND.some((r) => a.reasons.has(r));
   if (!compound) {
@@ -829,13 +832,48 @@ function render(a, { count = false, brief = false, bare = false } = {}) {
   return `run a compound command${names}${which}.`;
 }
 
-// What a shell command does, for the operator's ear. A plain list of programs
-// is named in order. Anything more (a wrapper, a redirect, a substitution,
-// hidden code) is a compound command: its programs are still named (the
-// wrapped one too), or counted past three, with what it can harm, and the
-// operator is told to say "more grog" for all of it. { summary, more, forms }:
-// `forms` are shorter wordings for when the headline runs long.
+// ---- the switch ----
+// The confident plain-grammar reader (readBack below) is OFF in this release.
+// H4 round 9 tripped the CTO + CPO circuit-breaker on it (clustered wrapper
+// short options with joined values: "time -ao/etc/cron.d/x", "su -ls/tmp/x"),
+// so every shell line is read as "a command I can't read in full", with the
+// risk words salvaged from the whole text, never a list of its programs, and
+// the operator is told to say "more grog" for all of it (SECURITY.md, "How a
+// shell line is read"). The follow-up reader slice turns this back on, with
+// its tests (docs/FEATURES.md). Nothing else switches the reader on: the
+// reader's own tests call readBack directly.
+export const CONFIDENT_SHELL_READER = false;
+
+// The opaque reading: "run a command I can't read in full", then the risk
+// words found (the parse's and salvageRisks'), harm first, up to three, then
+// "and more". `forms` is the shorter wording for a long headline: the places
+// written to summed up. `more` is always true: the operator is told to say
+// "more grog" for all of it.
+export function opaqueShell(command) {
+  const a = analyze(command, 0, { gate: true, salvage: true });
+  const cut = (risks) => `run a command I can't read in full${risks.length ? `, which ${risks.length > 3 ? `${risks.slice(0, 3).join(', ')} and more` : list(risks)}` : ''}.`;
+  // CPO 2026-12-03 ruling 2: every risk found, up to three, then "and more".
+  const full = cut(a.risks);
+  const forms = [cut(sumWrites(a.risks))];
+  let summary = [full, ...forms].find((x) => x.length <= HEADLINE_MAX) ?? forms.at(-1);
+  if (summary.length > HEADLINE_MAX) summary = `${summary.slice(0, HEADLINE_MAX - 1).replace(/\s+\S*$/, '')}…`;
+  return { summary, more: true, forms, risks: a.risks };
+}
+
+// What a shell command does, for the operator's ear. While the switch above
+// is off, the opaque reading, whatever the line.
 export function describeShell(command) {
+  return CONFIDENT_SHELL_READER ? readBack(command) : opaqueShell(command);
+}
+
+// The confident reader (switched off: see CONFIDENT_SHELL_READER). A plain
+// list of programs is named in order. Anything more (a wrapper, a redirect, a
+// substitution, hidden code) is a compound command: its programs are still
+// named (the wrapped one too), or counted past three, with what it can harm,
+// and the operator is told to say "more grog" for all of it.
+// { summary, more, forms }: `forms` are shorter wordings for when the
+// headline runs long.
+export function readBack(command) {
   const a = analyze(command, 0, { gate: true, salvage: true });
   const compound = COMPOUND.some((r) => a.reasons.has(r));
   // The last wording drops the names to keep every risk word.
@@ -871,13 +909,16 @@ const MORE_HINT_ROOM = 30;
 //   (default: every bundled pack).
 // Names (programs, files, addresses, tools) are in backticks: the radio says a
 // command word inside them as "radio word" instead of dropping it.
-export function describeRequest(toolName, input = {}, { pack } = {}) {
+//   reader: how the command is read; describeShell (the opaque reading while
+//   CONFIDENT_SHELL_READER is off) unless a test of the confident reader
+//   passes readBack. Never passed in src/.
+export function describeRequest(toolName, input = {}, { pack, reader = describeShell } = {}) {
   if (toolName === 'Bash') {
     // Say what runs first: that part is fact. The description is the agent's
     // own words (and a prompt injection can write it), so it comes second,
     // framed as the agent's claim. The full command is a detail ("more grog").
     const cmd = String(input.command ?? '');
-    const shell = describeShell(cmd);
+    const shell = reader(cmd);
     let { more } = shell;
     const c = claim(input.description, pack ?? bundledWords());
     const says = c ? ` The agent says: ${c}${/[.!?…]$/.test(c) ? '' : '.'}` : '';

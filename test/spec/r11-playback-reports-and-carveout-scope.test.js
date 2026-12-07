@@ -106,7 +106,7 @@ function makeHarness(pack, { autoAdvance = false, sortKind = 'new' } = {}) {
     project = 'galley-api',
     command = 'rm -rf ~',
     description = 'Check server status.',
-    coreChecks = [/\brm\b/i, /\bdeletes?\s+files\b/i],
+    coreChecks = [/run a command I can't read in full/i, /\bdeletes?\s+files\b/i],
   } = {}) {
     const described = describeRequest('Bash', { command, description }, { pack });
     const plainSummary = stripBackticks(described.summary);
@@ -293,8 +293,8 @@ describe('CPO Ruling 2026-12-03 22:28 (b) — Playback Reports: Once Speakers Re
         name: 'stale done for earlier approval A1 arrives after typed parley for A2 (speakers=1)',
         run: async (h) => {
           h.radio.setSpeakers(1);
-          const a1 = h.enqueueApproval({ callsign: 'Bones', command: 'npm test', coreChecks: [/\bnpm\s+test\b/i] });
-          const a2 = h.enqueueApproval({ callsign: 'Flint', command: 'rm -rf ~', coreChecks: [/\brm\b/i, /\bdeletes?\s+files\b/i] });
+          const a1 = h.enqueueApproval({ callsign: 'Bones', command: 'npm test', coreChecks: [/run a command I can't read in full\./i] });
+          const a2 = h.enqueueApproval({ callsign: 'Flint', command: 'rm -rf ~', coreChecks: [/run a command I can't read in full/i, /\bdeletes?\s+files\b/i] });
           await h.radio.hear('parley', { voice: false });
           const a1Ev = h.sayHistory.at(-1);
           // Approve A1 via keyboard carve-out (speakers have NOT reported yet).
@@ -373,8 +373,8 @@ describe('CPO Ruling 2026-12-03 22:28 (b) — Playback Reports: Once Speakers Re
     const h = makeHarness(pack);
     h.radio.setSpeakers(1);
 
-    const a1 = h.enqueueApproval({ callsign: 'Bones', command: 'npm test', coreChecks: [/\bnpm\s+test\b/i] });
-    const a2 = h.enqueueApproval({ callsign: 'Flint', command: 'rm -rf ~', coreChecks: [/\brm\b/i, /\bdeletes?\s+files\b/i] });
+    const a1 = h.enqueueApproval({ callsign: 'Bones', command: 'npm test', coreChecks: [/run a command I can't read in full\./i] });
+    const a2 = h.enqueueApproval({ callsign: 'Flint', command: 'rm -rf ~', coreChecks: [/run a command I can't read in full/i, /\bdeletes?\s+files\b/i] });
 
     await h.radio.hear('parley', { voice: false });
     const ev1 = h.sayHistory.at(-1);
@@ -406,7 +406,7 @@ describe('CPO Ruling 2026-12-03 22:28 (b) — Playback Reports: Once Speakers Re
     await h.radio.hear('ahoy', { voice: false });
     h.radio.playback({ id: h.sayHistory.at(-1).id, state: 'done' });
 
-    const a2 = h.enqueueApproval({ callsign: 'Flint', command: 'rm -rf ~', coreChecks: [/\brm\b/i, /\bdeletes?\s+files\b/i] });
+    const a2 = h.enqueueApproval({ callsign: 'Flint', command: 'rm -rf ~', coreChecks: [/run a command I can't read in full/i, /\bdeletes?\s+files\b/i] });
     await h.radio.hear('parley', { voice: false });
     const ev = h.sayHistory.at(-1);
 
@@ -449,8 +449,8 @@ describe('CPO Ruling 2026-12-03 22:28 (f) — Keyboard Carve-Out Never Applies t
     {
       const h = makeHarness(pack, { autoAdvance: true });
       h.radio.setSpeakers(1); // non-reporting speaker
-      const a1 = h.enqueueApproval({ callsign: 'Bones', command: 'npm test', coreChecks: [/\bnpm\s+test\b/i] });
-      const a2 = h.enqueueApproval({ callsign: 'Flint', command: 'rm -rf ~', coreChecks: [/\brm\b/i, /\bdeletes?\s+files\b/i] });
+      const a1 = h.enqueueApproval({ callsign: 'Bones', command: 'npm test', coreChecks: [/run a command I can't read in full\./i] });
+      const a2 = h.enqueueApproval({ callsign: 'Flint', command: 'rm -rf ~', coreChecks: [/run a command I can't read in full/i, /\bdeletes?\s+files\b/i] });
 
       await h.radio.hear('parley', { voice: false });
       await h.radio.hear('Aye aye.', { voice: false });
@@ -470,8 +470,8 @@ describe('CPO Ruling 2026-12-03 22:28 (f) — Keyboard Carve-Out Never Applies t
     for (const denyWord of ['walk the plank', 'belay that', 'negative']) {
       const h = makeHarness(pack, { autoAdvance: true });
       h.radio.setSpeakers(1); // non-reporting speaker
-      const a1 = h.enqueueApproval({ callsign: 'Bones', command: 'npm test', coreChecks: [/\bnpm\s+test\b/i] });
-      const a2 = h.enqueueApproval({ callsign: 'Flint', command: 'rm -rf ~', coreChecks: [/\brm\b/i, /\bdeletes?\s+files\b/i] });
+      const a1 = h.enqueueApproval({ callsign: 'Bones', command: 'npm test', coreChecks: [/run a command I can't read in full\./i] });
+      const a2 = h.enqueueApproval({ callsign: 'Flint', command: 'rm -rf ~', coreChecks: [/run a command I can't read in full/i, /\bdeletes?\s+files\b/i] });
 
       await h.radio.hear('parley', { voice: false });
       await h.radio.hear(denyWord, { voice: false });
