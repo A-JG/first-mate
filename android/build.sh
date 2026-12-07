@@ -1,9 +1,17 @@
 #!/usr/bin/env bash
 # Builds FirstMate.apk with the Android SDK's own tools (no Gradle, no libraries).
-#   android/build.sh            -> android/build/FirstMate.apk
-# Needs: Android SDK (platform 36, build-tools), a JDK with javac and keytool.
+#   FIRSTMATE_KS_PASS='...' android/build.sh   -> android/build/FirstMate.apk
+# Needs: Android SDK (platform 36, build-tools), a JDK with javac and keytool, and
+# FIRSTMATE_KS_PASS set in the environment (minimum 6 characters; never passed on argv).
 set -euo pipefail
 cd "$(dirname "$0")"
+
+: "${FIRSTMATE_KS_PASS:?Set FIRSTMATE_KS_PASS (min 6 chars) in the environment before running android/build.sh}"
+if [ "${#FIRSTMATE_KS_PASS}" -lt 6 ]; then
+  echo "FIRSTMATE_KS_PASS must be at least 6 characters (Java keytool minimum)" >&2
+  exit 1
+fi
+export FIRSTMATE_KS_PASS
 
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
 BT="$SDK/build-tools/$(ls "$SDK/build-tools" | sort -V | tail -1)"
@@ -42,10 +50,10 @@ echo "· dex"
 echo "· sign"
 KS=firstmate.keystore
 if [ ! -f "$KS" ]; then
-  keytool -genkeypair -keystore "$KS" -storepass firstmate -keypass firstmate -alias firstmate \
+  keytool -genkeypair -keystore "$KS" -storepass:env FIRSTMATE_KS_PASS -keypass:env FIRSTMATE_KS_PASS -alias firstmate \
     -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=First Mate" >/dev/null 2>&1
 fi
 "$BT/zipalign" -f -p 4 "$OUT/base.apk" "$OUT/aligned.apk"
-"$BT/apksigner" sign --ks "$KS" --ks-pass pass:firstmate --key-pass pass:firstmate --out "$OUT/FirstMate.apk" "$OUT/aligned.apk"
+"$BT/apksigner" sign --ks "$KS" --ks-pass env:FIRSTMATE_KS_PASS --key-pass env:FIRSTMATE_KS_PASS --out "$OUT/FirstMate.apk" "$OUT/aligned.apk"
 "$BT/apksigner" verify "$OUT/FirstMate.apk"
 echo "Built $(pwd)/$OUT/FirstMate.apk  ($(du -h "$OUT/FirstMate.apk" | cut -f1); default server: ${DEFAULT:-none})"

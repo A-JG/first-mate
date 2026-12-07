@@ -196,10 +196,10 @@ npm run eval
 ## Building the app yourself
 
 ```bash
-npm run build:apk
+FIRSTMATE_KS_PASS='choose-a-strong-password' npm run build:apk
 ```
 
-This uses the Android SDK's own tools, with no Gradle and no libraries, and writes `android/build/FirstMate.apk`. The signing key is created once in `android/firstmate.keystore`; keep it, so later builds install over the old one.
+This uses the Android SDK's own tools, with no Gradle and no libraries, and writes `android/build/FirstMate.apk`. The signing key is created once in `android/firstmate.keystore` (protected by `FIRSTMATE_KS_PASS` via environment variable, never passed on argv); keep it, so later builds install over the old one.
 
 ```bash
 npm test
