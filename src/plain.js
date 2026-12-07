@@ -133,7 +133,7 @@ export const PROGRAMS = {
   shred: o('fuvxz', 'ns', 'force verbose exact zero', 'iterations size', lopt('remove')),
   cp: o('aRrfiInPLHsldpuvxbT', 'tS', 'archive recursive force interactive no-clobber parents dereference no-dereference symbolic-link link verbose one-file-system no-target-directory strip-trailing-slashes remove-destination attributes-only',
     'target-directory suffix', lopt('preserve no-preserve reflink sparse backup update')),
-  mv: o('fintuvbT', 'tS', 'force interactive no-clobber verbose no-target-directory strip-trailing-slashes', 'target-directory suffix', lopt('backup update')),
+  mv: o('finuvbT', 'tS', 'force interactive no-clobber verbose no-target-directory strip-trailing-slashes', 'target-directory suffix', lopt('backup update')),
   ln: o('sfinvrbTPL', 'tS', 'symbolic force interactive no-dereference verbose relative no-target-directory logical physical', 'target-directory suffix', lopt('backup')),
   install: o('bCcDdpsvT', 'gmotS', 'compare directory preserve-timestamps strip verbose no-target-directory', 'group mode owner target-directory suffix', lopt('backup')),
   // chmod -x, -w, -rwx …: a mode, not an option.

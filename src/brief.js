@@ -473,6 +473,108 @@ function findClauses(args) {
 // stays an assignment), anything else single-quoted.
 const requote = (words) => words.map((x) => (/^[A-Za-z0-9_@%+=:,./~-]+$/.test(x) ? x : `'${x.replace(/'/g, "'\\''")}'`)).join(' ');
 
+// Fix round 13 (H4 r9 Note A): option values that name a file written, read
+// for the risk words only. `short`: letters that take the file (joined on,
+// at the end of a cluster, "-ao/etc/x", or the next word); `long`: names
+// that take it ("--output=/x", "--output /x"). Over-reads on purpose (a
+// letter inside another option's value may be taken as one): a false write
+// warning is the safe direction.
+function optionValues(words, short = '', long = []) {
+  const out = [];
+  for (let k = 0; k < words.length; k++) {
+    const x = words[k];
+    if (x === '--') break;
+    if (x.startsWith('--')) {
+      const [name, ...rest] = x.slice(2).split('=');
+      if (!long.includes(name)) continue;
+      const v = rest.length ? rest.join('=') : words[k + 1];
+      if (!rest.length) k++;
+      if (v) out.push(v);
+      continue;
+    }
+    const m = /^-([A-Za-z]*)/.exec(x);
+    if (!m || x === '-') continue;
+    const at = [...m[1]].findIndex((l) => short.includes(l));
+    if (at < 0) continue;
+    const v = x.slice(2 + at) || words[k + 1];
+    if (!x.slice(2 + at)) k++;
+    if (v) out.push(v);
+  }
+  return out;
+}
+
+// What `time` and `script` write (H4 r9: "time -ao/etc/cron.d/x", "script
+// -qO/etc/cron.d/x", "script FILE"). `time`'s own words only (before the
+// program it runs); every word of `script`, whose first plain word is the
+// file it writes the typescript to.
+function wrapperWrites(base, words) {
+  if (base === 'time') return optionValues(words, 'o', ['output']);
+  // sudo -e / --edit FILE…: every file named after the options is written.
+  if (base === 'sudo') {
+    const out = [];
+    let edit = false;
+    for (let k = 0; k < words.length; k++) {
+      const x = words[k];
+      if (x === '--edit') { edit = true; continue; }
+      if (x === '--') { if (edit) out.push(...words.slice(k + 1)); break; }
+      if (/^--/.test(x)) { if (!x.includes('=') && /^--(?:user|group|close-from|chdir|host|prompt|role|type|other-user|command-timeout)$/.test(x)) k++; continue; }
+      const m = /^-([A-Za-z]+)$/.exec(x);
+      if (m) {
+        if (m[1].includes('e')) edit = true;
+        if ('ugCDhpRrtUT'.includes(m[1].at(-1))) k++;
+        continue;
+      }
+      if (/^-/.test(x)) continue;
+      if (edit) out.push(x); else break;
+    }
+    return out;
+  }
+  if (base !== 'script') return [];
+  const out = optionValues(words, 'OITB', ['log-out', 'log-in', 'log-timing', 'log-io']);
+  for (let k = 0; k < words.length; k++) {
+    const x = words[k];
+    if (x === '--') { if (words[k + 1]) out.push(words[k + 1]); break; }
+    if (/^--(?:echo|log-in|log-out|log-timing|log-io|command)$/.test(x)) { k++; continue; }
+    if (x.startsWith('--')) continue;
+    if (/^-[A-Za-z]/.test(x)) {
+      // A value-taking letter last in its cluster takes the next word.
+      const letters = /^-([A-Za-z]*)/.exec(x)[1];
+      const at = [...letters].findIndex((l) => 'EIOTBc'.includes(l));
+      if (at >= 0 && at === letters.length - 1 && x.length === letters.length + 1) k++;
+      continue;
+    }
+    out.push(x);
+    break;
+  }
+  return out;
+}
+
+// Options that run a program or code of their own (H4 r8 finding 1's list,
+// r9 Note A): said as "runs code hidden inside it".
+function runsCode(base, args) {
+  if (base === 'git') {
+    for (let k = 0; k < args.length; k++) {
+      const x = args[k];
+      if (/^-c/.test(x) || /^--config-env(=|$)/.test(x)) return true;
+      if (['-C', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--super-prefix'].includes(x)) { k++; continue; }
+      if (!x.startsWith('-')) break;
+    }
+  }
+  if (base === 'rg' && args.some((x) => /^--pre(=|$)/.test(x))) return true;
+  // GNU takes an abbreviation: "--compress" is "--compress-program".
+  if (base === 'sort' && args.some((x) => { const n = x.split('=')[0]; return n.length >= 4 && '--compress-program'.startsWith(n); })) return true;
+  if (base === 'go' && args.some((x) => /^--?exec(=|$)/.test(x))) return true;
+  if (base === 'npm' && args.some((x) => /^--script-shell(=|$)/.test(x))) return true;
+  if (base === 'tar') {
+    for (let k = 0; k < args.length; k++) {
+      const x = args[k];
+      if (/^--checkpoint-action=exec=/.test(x) || (x === '--checkpoint-action' && /^exec=/.test(args[k + 1] ?? ''))) return true;
+      if (/^--(?:to-command|use-compress-program|info-script|new-volume-script|rsh-command)(=|$)/.test(x)) return true;
+    }
+  }
+  return false;
+}
+
 // ---- the plain grammar ----
 // A line is read back with confidence only when it keeps to the plain grammar,
 // an allowlist (src/plain.js; SECURITY.md, "The plain grammar"). Anything
@@ -558,6 +660,11 @@ function analyze(command, depth = 0, { salvage = false, gate = false, loose = fa
         if (AS_ROOT.has(base)) risks.push('runs as root');
         add(ESCAPED.test(r[i]) ? null : base, 'wrapper');
         const { at, code, rest, unknown } = wrapped(base, w, i + 1, READ_WRAPPERS[base]);
+        // (/dev/null is no write, as for a redirect.)
+        writeTo.push(...wrapperWrites(base, ['script', 'sudo'].includes(base) ? w.slice(i + 1) : w.slice(i + 1, at)).filter((x) => x !== '/dev/null'));
+        // su / runuser -s PROGRAM (also joined, "-ls/tmp/x"): the program run
+        // as the shell is not said, so it is code hidden inside it.
+        if ((base === 'su' || base === 'runuser') && optionValues(w.slice(i + 1), 's', ['shell']).length) reasons.add('inline');
         if (!WRAPPERS[base]) reasons.add('outside');
         if (unknown) reasons.add('outside'); // an option the table does not know
         if (code != null) readCode(loose ? [code, ...w.slice(rest)].join(' ') : code);
@@ -630,11 +737,21 @@ function analyze(command, depth = 0, { salvage = false, gate = false, loose = fa
       const read = readOptions(base, args, { loose: true });
       const has = (...names) => read.opts.some((x) => names.includes(x.name));
       if (base === 'git' && read.sub === 'reset' && has('--hard', '--merge', '--keep')) risks.push('throws away uncommitted work');
-      if (base === 'git' && read.sub === 'push' && (has('-f', '--force', '--force-with-lease', '--mirror', '-d', '--delete') || read.operands.some((x) => x.startsWith('+') || x.startsWith(':')))) risks.push('force-pushes');
+      // --mirror is not in push's table (it stays outside the grammar), so it
+      // is looked for in the words, abbreviated as git takes it ("--mirr").
+      const mirror = args.some((x) => x.length >= 4 && x.startsWith('--mi') && '--mirror'.startsWith(x));
+      if (base === 'git' && read.sub === 'push' && (mirror || has('-f', '--force', '--force-with-lease', '-d', '--delete') || read.operands.some((x) => x.startsWith('+') || x.startsWith(':')))) risks.push('force-pushes');
       if (['terraform', 'tofu'].includes(base) && (read.sub === 'destroy' || has('-destroy'))) risks.push('deletes cluster or cloud resources');
       if (base === 'find' && has('-delete')) risks.push('deletes files');
       // curl -o FILE, sort -o FILE: a write like any other.
       if (['curl', 'sort'].includes(base)) for (const x of read.opts) if (['-o', '--output'].includes(x.name) && x.value) writeTo.push(x.value);
+      // curl -O / --remote-name: the file is named after the URL's last part.
+      if (base === 'curl' && args.some((x) => /^--remote-name(-all)?$/.test(x) || /^-[A-Za-z]*O/.test(x))) {
+        for (const u of args.filter((x) => /^[a-z][a-z0-9+.-]*:\/\//i.test(x))) writeTo.push(u.replace(/[?#].*$/, '').split('/').filter(Boolean).at(-1) ?? u);
+      }
+      if (runsCode(base, args)) reasons.add('inline');
+      // uniq IN OUT, xxd IN OUT: the second operand is written.
+      if (['uniq', 'xxd'].includes(base) && read.operands.length >= 2) writeTo.push(read.operands[1]);
     }
     if (base === 'find') {
       // Every -exec clause runs a command of its own, read like any other.
@@ -649,6 +766,8 @@ function analyze(command, depth = 0, { salvage = false, gate = false, loose = fa
         writeTo.push(...inner.writes);
       }
       if (args.includes('-delete')) risks.push('deletes files');
+      // -fprint FILE, -fprint0 FILE, -fprintf FILE FORMAT, -fls FILE: writes.
+      for (let k = 0; k < args.length - 1; k++) if (/^-(fprint0?|fprintf|fls)$/.test(args[k])) writeTo.push(args[k + 1]);
     }
     const plain = args.filter((x) => !x.startsWith('-'));
     if (base === 'tee') writeTo.push(...plain);
@@ -693,9 +812,9 @@ function analyze(command, depth = 0, { salvage = false, gate = false, loose = fa
   const raw = String(command ?? '');
   // curl … | sh, | bash, | /bin/sh, |& sh, | sudo -u root bash, | env sh:
   // a shell anywhere in a later part of the pipeline; or sh <(curl …).
-  if (/\b(curl|wget)\b/.test(raw) && /\|&?[ \t]*\n?[^;&|\n]*?(?:^|[\s/])(?:ba|z|da|k|a|mk)?sh(?=$|[\s;&|)])|\b(ba|z|da|k)?sh\s+<\(/.test(raw)) risks.push('runs code downloaded from the internet');
+  if (/\b(curl|wget)\b/.test(raw) && /\|&?(?:[ \t]*(?:#[^\n]*)?\n)*[ \t]*[^;&|\n]*?(?:^|[\s/])(?:ba|z|da|k|a|mk)?sh(?=$|[\s;&|)])|\b(ba|z|da|k)?sh\s+<\(/.test(raw)) risks.push('runs code downloaded from the internet');
   if (all.some((x) => ['chmod', 'chown', 'chgrp'].includes(basename(x)))) risks.push('changes file permissions');
-  if (/\bgit\b[^\n]*\spush\b[^\n]*\s(-f\b|-[a-zA-Z]*f\b|--force\b|--force-with-lease\b|\+\S)/.test(text)) risks.push('force-pushes');
+  if (/\bgit\b[^\n]*\spush\b[^\n]*\s(-f\b|-[a-zA-Z]*f\b|--force\b|--force-with-lease\b|--mirror\b|\+\S)/.test(text)) risks.push('force-pushes');
   if (/\bgit\b[^\n]*\sreset\b[^\n]*\s--hard\b/.test(text)) risks.push('throws away uncommitted work');
   if (/\b(kubectl|oc)\b[^\n]*\s(delete|drain)\b|\bhelm\b[^\n]*\s(delete|uninstall)\b|\b(terraform|tofu)\b[^\n]*\s(destroy|-destroy)\b/.test(text)) risks.push('deletes cluster or cloud resources');
   if (reasons.has('environment') && !reasons.has('wrapper')) risks.push('changes its environment first');
