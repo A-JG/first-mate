@@ -31,7 +31,7 @@ jobs:
       - name: Unit tests
         run: npm test
 
-      - name: Deterministic eval (107 noisy transcripts, replayed router)
+      - name: Deterministic eval (180 noisy transcripts, replayed router)
         run: npm run eval:deterministic -- --trace
 
       - name: Judge calibration replay (recorded verdicts) (TPR, TNR, Cohen's kappa)
